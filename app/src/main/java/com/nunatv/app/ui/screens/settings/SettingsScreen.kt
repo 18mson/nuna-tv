@@ -61,6 +61,7 @@ import com.nunatv.app.data.preferences.AppColorPalette
 import com.nunatv.app.data.preferences.AppPreferences
 import com.nunatv.app.data.preferences.AppThemeMode
 import com.nunatv.app.data.preferences.AudioBoostLevel
+import com.nunatv.app.data.preferences.ProjectorVideoMode
 import com.nunatv.app.data.preferences.VideoResolution
 import com.nunatv.app.ui.components.FocusStyle
 import com.nunatv.app.ui.components.StorageStatusCard
@@ -85,6 +86,7 @@ fun SettingsScreen(
     var resolutionTapCount by remember { mutableStateOf(0) }
     var lastResolutionTapTime by remember { mutableStateOf(0L) }
     val currentBoostLevel by appPreferences.audioBoostLevel.collectAsState(initial = AudioBoostLevel.OFF)
+    val projectorVideoMode by appPreferences.projectorVideoMode.collectAsState(initial = ProjectorVideoMode.NORMAL)
     val backgroundPlayEnabled by appPreferences.backgroundPlaybackEnabled.collectAsState(initial = false)
     val pipEnabled by appPreferences.pipEnabled.collectAsState(initial = false)
     val hideShortsEnabled by appPreferences.hideShortsEnabled.collectAsState(initial = false)
@@ -433,6 +435,51 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(28.dp))
 
+        Text(
+            text = "Keterlihatan Video",
+            style = MaterialTheme.typography.titleMedium.copy(color = colorScheme.primary)
+        )
+        Text(
+            text = "Tingkatkan kecerahan gambar saat menonton di ruangan terang atau menggunakan proyektor.",
+            style = MaterialTheme.typography.bodySmall.copy(color = colorScheme.onSurfaceVariant),
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ProjectorVideoMode.entries.forEach { mode ->
+                val selected = projectorVideoMode == mode
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainer
+                    ),
+                    modifier = Modifier
+                        .dpadFocusable(shape = RoundedCornerShape(16.dp), style = FocusStyle.PILL) {
+                            coroutineScope.launch { appPreferences.setProjectorVideoMode(mode) }
+                        }
+                        .clickable { coroutineScope.launch { appPreferences.setProjectorVideoMode(mode) } }
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(
+                            text = mode.label,
+                            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                        Text(
+                            text = mode.description,
+                            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(28.dp))
+
         // Pemutaran, Konten & Jendela
         Text(
             text = "Konten & Pemutaran",
@@ -580,7 +627,9 @@ fun SettingsScreen(
                             coroutineScope.launch {
                                 try {
                                     val dao = database.videoDao()
-                                    val count = StorageUtils.scanAndImportVideos(dao)
+                                    val countPublic = StorageUtils.scanAndImportVideos(dao, StorageUtils.getPublicDownloadDir())
+                                    val countInternal = StorageUtils.scanAndImportVideos(dao, StorageUtils.getDefaultDownloadDir(context))
+                                    val count = countPublic + countInternal
                                     Toast.makeText(
                                         context,
                                         if (count > 0) "Berhasil mengimpor $count video ke Pustaka Offline!"

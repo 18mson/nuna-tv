@@ -56,6 +56,7 @@ import com.nunatv.app.data.preferences.AppColorPalette
 import com.nunatv.app.data.preferences.AppPreferences
 import com.nunatv.app.data.preferences.AppThemeMode
 import com.nunatv.app.data.preferences.AudioBoostLevel
+import com.nunatv.app.data.preferences.ProjectorVideoMode
 import com.nunatv.app.data.preferences.VideoResolution
 import com.nunatv.app.data.repository.VideoRepository
 import com.nunatv.app.downloader.DownloadErrorEvent
@@ -179,6 +180,7 @@ class MainActivity : ComponentActivity() {
             val backgroundPlaybackEnabled by appPreferences.backgroundPlaybackEnabled.collectAsState(initial = false)
             val pipEnabled by appPreferences.pipEnabled.collectAsState(initial = false)
             val hideShortsEnabled by appPreferences.hideShortsEnabled.collectAsState(initial = false)
+            val projectorVideoMode by appPreferences.projectorVideoMode.collectAsState(initial = ProjectorVideoMode.NORMAL)
             val hasSeenOnboarding by appPreferences.hasSeenOnboarding.collectAsState(initial = null)
             val colorPalette by appPreferences.colorPalette.collectAsState(initial = AppColorPalette.RED)
             val themeMode by appPreferences.themeMode.collectAsState(initial = AppThemeMode.DARK)
@@ -362,6 +364,10 @@ class MainActivity : ComponentActivity() {
                             pipEnabled = !isTvDevice && pipEnabled && supportsPip(),
                             backgroundPlaybackEnabled = backgroundPlaybackEnabled,
                             hideShortsEnabled = hideShortsEnabled,
+                            projectorVideoMode = projectorVideoMode,
+                            onProjectorVideoModeChange = { mode ->
+                                coroutineScope.launch { appPreferences.setProjectorVideoMode(mode) }
+                            },
                             onEnterPip = if (!isTvDevice && pipEnabled && supportsPip()) {
                                 { enterPipManually(playbackState) }
                             } else {

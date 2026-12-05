@@ -2,6 +2,21 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.3.4] - 2026-12-05
+
+Pembaruan filter video khusus proyektor/ruangan terang (`Normal`, `Cerah`, `Proyektor`), perbaikan pemulihan video offline & migrasi database yang aman, serta penyempurnaan navigasi remote TV (`versionCode = 8`).
+
+### Ditambahkan
+- **Filter Keterlihatan Video (Mode Proyektor)**:
+  - Menambahkan `ProjectorVideoMode` dengan tiga preset: **Normal** (warna asli), **Cerah** (sedikit meningkatkan kecerahan, kontras, dan saturasi), serta **Proyektor** (peningkatan kecerahan, kontras, dan warna lebih tinggi untuk ruangan terang atau tampilan proyektor).
+  - Menerapkan render video berbasis `TextureView` (`player_view_texture.xml`) dengan `ColorMatrixColorFilter` melalui `setLayerPaint` agar filter bekerja mulus dan real-time di semua versi Android.
+  - Dapat diatur melalui menu **Pengaturan -> Keterlihatan Video** maupun diubah langsung dari tombol cepat **Gambar** di bar atas pemutar video.
+- **Pemulihan Video Offline Otomatis**: Saat aplikasi dimulai, `NunaTvApplication` memindai folder internal maupun folder publik `Download/NunaTV` untuk memulihkan video offline yang belum tercatat di database, lengkap dengan ekstraksi durasi (`MediaMetadataRetriever`) dan deteksi kategori otomatis.
+
+### Diperbaiki & Dioptimalkan
+- **Migrasi Database Room yang Aman (`MIGRATION_1_3`, `MIGRATION_2_3`)**: Menambahkan migrasi eksplisit untuk tabel `subscribed_channels` agar data video offline tidak terhapus saat upgrade dari versi lama.
+- **Navigasi Remote TV/Proyektor**: Menahan tombol panah kiri (`DPAD_LEFT`) saat durasi pemutaran > 10 detik (atau tidak ada video sebelumnya) kini mengulang video dari awal (`00:00`) sebelum berpindah ke video sebelumnya.
+
 ## [1.3.3] - 2026-11-16
 
 Pembaruan stabilitas orientasi player mobile, penguncian vertikal YouTube Shorts, pencegahan pemutaran Shorts pada antrean/rekomendasi, reposisi slider kontrol di batas video, dan animasi mulus transisi mini player (`versionCode = 7`).

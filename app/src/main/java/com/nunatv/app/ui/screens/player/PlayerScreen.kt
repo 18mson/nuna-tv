@@ -5,8 +5,13 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.KeyEvent
+import android.view.LayoutInflater
 import android.view.ViewGroup
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.widget.Toast
+import com.nunatv.app.R
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -123,6 +128,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.graphics.toArgb
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -132,6 +138,7 @@ import com.nunatv.app.data.local.isShortVideo
 import com.nunatv.app.data.local.NunaDatabase
 import com.nunatv.app.data.local.SubscribedChannelEntity
 import com.nunatv.app.data.preferences.AudioBoostLevel
+import com.nunatv.app.data.preferences.ProjectorVideoMode
 import com.nunatv.app.downloader.StreamQualityOption
 import com.nunatv.app.player.MediaPlaybackManager
 import com.nunatv.app.player.MediaPlaybackState
@@ -155,6 +162,8 @@ fun PlayerScreen(
     pipEnabled: Boolean = false,
     backgroundPlaybackEnabled: Boolean = false,
     hideShortsEnabled: Boolean = false,
+    projectorVideoMode: ProjectorVideoMode = ProjectorVideoMode.NORMAL,
+    onProjectorVideoModeChange: ((ProjectorVideoMode) -> Unit)? = null,
     onEnterPip: (() -> Unit)? = null,
     onRetryStream: () -> Unit = {},
     onAudioBoostChange: ((AudioBoostLevel) -> Unit)? = null,
@@ -490,7 +499,10 @@ fun PlayerScreen(
 
                 // 4. Panah Kiri / Kanan:
                 //    - Tekan singkat (< 1.5 detik) -> Skip -10s / +10s
-                //    - Tahan lama (>= 1.5 detik) -> Pindah ke Video Sebelumnya / Berikutnya
+                //    - Tahan lama (>= 1.5 detik):
+                //      * Panah Kanan -> Video Berikutnya
+                //      * Panah Kiri (TV/Projector): posisi > 10 detik -> reset ke 00:00, <= 10 detik -> Video Sebelumnya
+                //      * Panah Kiri (Non-TV) -> Video Sebelumnya
                 if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
                     val isRight = code == KeyEvent.KEYCODE_DPAD_RIGHT
                     if (action == KeyEvent.ACTION_DOWN) {
@@ -501,15 +513,30 @@ fun PlayerScreen(
                                 delay(350)
                                 longPressHint = if (isRight) {
                                     if (nextVideo != null) "Tahan untuk Video Berikutnya >>" else null
+                                } else if (isTv && exoPlayer.currentPosition > 10_000L) {
+                                    "<< Tahan untuk Ulang dari Awal"
                                 } else {
                                     if (prevVideo != null) "<< Tahan untuk Video Sebelumnya" else null
                                 }
                                 delay(1150) // Total 1.5 detik ditahan
                                 longPressHint = null
-                                val targetVideo = if (isRight) nextVideo else prevVideo
-                                if (targetVideo != null) {
+                                if (isRight) {
+                                    if (nextVideo != null) {
+                                        longPressTriggered = true
+                                        onVideoChange(nextVideo)
+                                    }
+                                } else if (isTv) {
                                     longPressTriggered = true
-                                    onVideoChange(targetVideo)
+                                    if (exoPlayer.currentPosition > 10_000L || prevVideo == null) {
+                                        MediaPlaybackManager.seekTo(0L)
+                                        showControls = true
+                                        interactionTick++
+                                    } else {
+                                        onVideoChange(prevVideo)
+                                    }
+                                } else if (prevVideo != null) {
+                                    longPressTriggered = true
+                                    onVideoChange(prevVideo)
                                 }
                             }
                         }
@@ -585,7 +612,7 @@ fun PlayerScreen(
                     )
                 },
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.player_view_texture, null, false) as PlayerView).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -597,6 +624,33 @@ fun PlayerScreen(
             update = { view ->
                 if (view.player !== exoPlayer) {
                     view.player = exoPlayer
+                }
+                val surfaceView = view.videoSurfaceView
+                if (surfaceView != null) {
+                    if (projectorVideoMode == ProjectorVideoMode.NORMAL) {
+                        surfaceView.setLayerPaint(null)
+                    } else {
+                        val (brightness, contrast, saturation) = when (projectorVideoMode) {
+                            ProjectorVideoMode.NORMAL -> Triple(0f, 1f, 1f)
+                            ProjectorVideoMode.BRIGHT -> Triple(12f, 1.08f, 1.12f)
+                            ProjectorVideoMode.PROJECTOR -> Triple(24f, 1.16f, 1.25f)
+                        }
+                        val colorMatrix = ColorMatrix().apply {
+                            setSaturation(saturation)
+                            val contrastMatrix = ColorMatrix(floatArrayOf(
+                                contrast, 0f, 0f, 0f, brightness,
+                                0f, contrast, 0f, 0f, brightness,
+                                0f, 0f, contrast, 0f, brightness,
+                                0f, 0f, 0f, 1f, 0f
+                            ))
+                            postConcat(contrastMatrix)
+                        }
+                        val paint = Paint().apply {
+                            colorFilter = ColorMatrixColorFilter(colorMatrix)
+                        }
+                        surfaceView.setLayerPaint(paint)
+                    }
+                    surfaceView.invalidate()
                 }
                 val isPortrait = context.resources.configuration.orientation ==
                     android.content.res.Configuration.ORIENTATION_PORTRAIT
@@ -1947,6 +2001,24 @@ fun PlayerScreen(
                                         onClick = {
                                             onAudioBoostChange(audioBoostLevel.next())
                                         }
+                                    )
+                                }
+                            }
+
+                            if (onProjectorVideoModeChange != null) {
+                                item {
+                                    val nextMode = when (projectorVideoMode) {
+                                        ProjectorVideoMode.NORMAL -> ProjectorVideoMode.BRIGHT
+                                        ProjectorVideoMode.BRIGHT -> ProjectorVideoMode.PROJECTOR
+                                        ProjectorVideoMode.PROJECTOR -> ProjectorVideoMode.NORMAL
+                                    }
+                                    PlayerTopActionPill(
+                                        icon = Icons.Default.Tune,
+                                        label = "Gambar: ${projectorVideoMode.label}",
+                                        containerColor = if (projectorVideoMode == ProjectorVideoMode.NORMAL) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primaryContainer,
+                                        isActive = projectorVideoMode != ProjectorVideoMode.NORMAL,
+                                        activeColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        onClick = { onProjectorVideoModeChange(nextMode) }
                                     )
                                 }
                             }

@@ -2,23 +2,23 @@
 
 Nuna TV adalah aplikasi pemutar YouTube dan pengelola video offline untuk Android TV maupun ponsel Android dalam satu basis kode Kotlin dan Jetpack Compose. Tampilan dan navigasi menyesuaikan perangkat secara otomatis, mendukung remote D-Pad di TV serta layar sentuh di ponsel tanpa login akun Google.
 
-## Unduh APK (v1.3.3)
+## Unduh APK (v1.3.4)
 
-APK release terbaru (`v1.3.3`, `versionCode = 7`) tersimpan di direktori [`releases/v1.3.3/`](releases/v1.3.3) beserta berkas checksum [`SHA256SUMS.txt`](releases/v1.3.3/SHA256SUMS.txt). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
+APK release terbaru (`v1.3.4`, `versionCode = 8`) tersimpan di direktori [`releases/v1.3.4/`](releases/v1.3.4) beserta berkas checksum [`SHA256SUMS.txt`](releases/v1.3.4/SHA256SUMS.txt). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
 
 | Target Perangkat | Arsitektur ABI | Ukuran | Berkas APK |
 | :--- | :--- | :--- | :--- |
-| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | 56 MB | [nuna-tv-v1.3.3-arm64-v8a.apk](releases/v1.3.3/nuna-tv-v1.3.3-arm64-v8a.apk) |
-| Android TV dan proyektor 32-bit | `armeabi-v7a` | 49 MB | [nuna-tv-v1.3.3-armeabi-v7a.apk](releases/v1.3.3/nuna-tv-v1.3.3-armeabi-v7a.apk) |
+| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | 56 MB | [nuna-tv-v1.3.4-arm64-v8a.apk](releases/v1.3.4/nuna-tv-v1.3.4-arm64-v8a.apk) |
+| Android TV dan proyektor 32-bit | `armeabi-v7a` | 49 MB | [nuna-tv-v1.3.4-armeabi-v7a.apk](releases/v1.3.4/nuna-tv-v1.3.4-armeabi-v7a.apk) |
 
 Contoh pemasangan melalui ADB:
 
 ```bash
 # Untuk ponsel Android (arm64-v8a)
-adb install -r releases/v1.3.3/nuna-tv-v1.3.3-arm64-v8a.apk
+adb install -r releases/v1.3.4/nuna-tv-v1.3.4-arm64-v8a.apk
 
 # Untuk Android TV / proyektor (armeabi-v7a)
-adb -s <IP_TV>:5555 install -r releases/v1.3.3/nuna-tv-v1.3.3-armeabi-v7a.apk
+adb -s <IP_TV>:5555 install -r releases/v1.3.4/nuna-tv-v1.3.4-armeabi-v7a.apk
 ```
 
 Catatan build: APK pada rilis ini ditandatangani dengan `signingConfigs.getByName("debug")` sesuai konfigurasi di [`app/build.gradle.kts`](app/build.gradle.kts).
@@ -44,7 +44,8 @@ Catatan build: APK pada rilis ini ditandatangani dengan `signingConfigs.getByNam
 - **Pemutaran Latar Belakang (Background Audio)**: Berjalan melalui `MediaPlaybackService` dan notifikasi `MediaStyle` (opsional, dapat diaktifkan di Settings).
 - **Jendela Popup / Picture-in-Picture (PiP)**: Mendukung mode PiP di ponsel dengan integrasi kontrol pemutaran audio di latar belakang.
 - **Mini Player**: `MiniPlayerBar` interaktif di atas bilah navigasi bawah saat pemutar diperkecil.
-- **Menu Pengaturan Pemutar Bersih**: Menu atas (`DPAD_UP` di TV atau ikon Pengaturan di HP) menyediakan akses ke channel utama, audio boost (`LoudnessEnhancer` hingga +18 dB), autoplay, resolusi online, dan tombol unduh. Pada mode ponsel, menu otomatis tertutup saat layar di luar menu disentuh.
+- **Menu Pengaturan Pemutar Bersih**: Menu atas (`DPAD_UP` di TV atau ikon Pengaturan di HP) menyediakan akses ke channel utama, audio boost (`LoudnessEnhancer` hingga +18 dB), filter keterlihatan gambar (**Normal**, **Cerah**, **Proyektor**), autoplay, resolusi online, dan tombol unduh. Pada mode ponsel, menu otomatis tertutup saat layar di luar menu disentuh.
+- **Filter Keterlihatan Video (Mode Proyektor)**: Meningkatkan kecerahan, kontras, dan saturasi video secara real-time melalui `TextureView` dan `ColorMatrixColorFilter` (preset **Normal**, **Cerah**, dan **Proyektor**) agar tayangan tetap jelas di ruangan terang maupun melalui proyektor. Dapat diatur dari menu **Pengaturan** atau tombol **Gambar** di pemutar.
 
 ### Pengaturan Resolusi Unduhan & Personalisasi Tema
 - **Tingkatan Resolusi Unduhan Adaptif**:

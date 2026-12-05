@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.nunatv.app.data.repository.YoutubeSearchItem
 import com.nunatv.app.util.StorageUtils
@@ -229,6 +230,10 @@ class AppPreferences(private val context: Context) {
         prefs[KEY_SHOW_DETAILED_RESOLUTION] ?: false
     }
 
+    val projectorVideoMode: Flow<ProjectorVideoMode> = context.dataStore.data.map { prefs ->
+        ProjectorVideoMode.fromValue(prefs[KEY_PROJECTOR_VIDEO_MODE] ?: 0)
+    }
+
     private fun parseWatchHistoryJson(raw: String): MutableList<YoutubeSearchItem> {
         return try {
             val arr = JSONArray(raw)
@@ -375,6 +380,12 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setProjectorVideoMode(mode: ProjectorVideoMode) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_PROJECTOR_VIDEO_MODE] = mode.value
+        }
+    }
+
     suspend fun setDownloadLocation(path: String) {
         context.dataStore.edit { prefs ->
             prefs[KEY_DOWNLOAD_LOCATION] = path
@@ -413,5 +424,16 @@ class AppPreferences(private val context: Context) {
         val KEY_COLOR_PALETTE = stringPreferencesKey("pref_color_palette")
         val KEY_THEME_MODE = stringPreferencesKey("pref_theme_mode")
         val KEY_SHOW_DETAILED_RESOLUTION = booleanPreferencesKey("pref_show_detailed_resolution")
+        val KEY_PROJECTOR_VIDEO_MODE = intPreferencesKey("pref_projector_video_mode")
+    }
+}
+
+enum class ProjectorVideoMode(val label: String, val description: String, val value: Int) {
+    NORMAL("Normal", "Warna asli video", 0),
+    BRIGHT("Cerah", "Sedikit meningkatkan kecerahan dan kontras", 1),
+    PROJECTOR("Proyektor", "Meningkatkan kecerahan dan warna untuk ruangan terang", 2);
+
+    companion object {
+        fun fromValue(value: Int): ProjectorVideoMode = entries.firstOrNull { it.value == value } ?: NORMAL
     }
 }

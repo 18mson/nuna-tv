@@ -92,7 +92,7 @@ object StorageUtils {
     }
 
     /**
-     * Memindai folder publik (Download/NunaTV) dan mengimpor video yang belum ada di database.
+     * Memindai folder video (Download/NunaTV atau folder internal app) dan mengimpor video yang belum ada di database.
      */
     suspend fun scanAndImportVideos(
         dao: VideoDao,
@@ -101,34 +101,51 @@ object StorageUtils {
         var importedCount = 0
         withContext(Dispatchers.IO) {
             if (!targetDir.exists()) return@withContext
-            val existing = dao.getAllVideosList().map { File(it.localFilePath).name }.toSet()
+            val allExisting = dao.getAllVideosList()
+            val existingNames = allExisting.map { File(it.localFilePath).name }.toSet()
+            val existingIds = allExisting.map { it.videoId }.toSet()
             val videoExtensions = setOf("mp4", "mkv", "webm", "m4a", "mp3")
             targetDir.listFiles()?.forEach { file ->
                 if (file.isFile && file.length() > 0 && file.extension.lowercase() in videoExtensions) {
-                    if (file.name !in existing) {
-                        val name = file.nameWithoutExtension
-                        val extractedId = if (name.contains("[") && name.contains("]")) {
-                            name.substringAfterLast("[").substringBeforeLast("]")
-                        } else {
-                            "local_${System.currentTimeMillis()}_${file.name.hashCode()}"
-                        }
+                    val name = file.nameWithoutExtension
+                    val extractedId = if (name.contains("[") && name.contains("]")) {
+                        name.substringAfterLast("[").substringBeforeLast("]")
+                    } else {
+                        "local_${file.name.hashCode()}"
+                    }
+                    if (file.name !in existingNames && extractedId !in existingIds) {
                         val title = if (name.contains("[")) {
                             name.substringBeforeLast("[").trim().removeSuffix("-").trim()
                         } else {
                             name
                         }
+                        val cleanTitle = title.ifBlank { file.nameWithoutExtension }
                         val isAudio = file.extension.lowercase() in setOf("m4a", "mp3")
+                        val detectedCategory = if (isAudio) {
+                            "Musik"
+                        } else {
+                            CategoryDetector.detectCategory(title = cleanTitle)
+                        }
+                        val durationSec = try {
+                            val retriever = android.media.MediaMetadataRetriever()
+                            retriever.setDataSource(file.absolutePath)
+                            val durMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                            retriever.release()
+                            durMs / 1000L
+                        } catch (_: Exception) {
+                            0L
+                        }
                         val entity = DownloadedVideoEntity(
                             videoId = extractedId,
                             originalUrl = "https://youtube.com/watch?v=$extractedId",
-                            title = title.ifBlank { file.nameWithoutExtension },
+                            title = cleanTitle,
                             author = "Offline Video",
                             thumbnailUrl = "https://img.youtube.com/vi/$extractedId/hqdefault.jpg",
                             localFilePath = file.absolutePath,
                             fileSize = file.length(),
-                            durationSeconds = 0L,
+                            durationSeconds = durationSec,
                             resolution = if (isAudio) "Audio" else "720p",
-                            category = if (isAudio) "Musik" else "Umum",
+                            category = detectedCategory,
                             status = DownloadStatus.COMPLETED,
                             progress = 100
                         )

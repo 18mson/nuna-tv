@@ -38,6 +38,19 @@ class NunaTvApplication : Application() {
                 // Bersihkan sisa record gagal sebelumnya secara otomatis
                 database.videoDao().deleteAllFailed()
 
+                // Pulihkan video offline yang ada di folder internal maupun Download/NunaTV jika belum terdaftar di database
+                val recoveredInternal = com.nunatv.app.util.StorageUtils.scanAndImportVideos(
+                    database.videoDao(),
+                    com.nunatv.app.util.StorageUtils.getDefaultDownloadDir(applicationContext)
+                )
+                val recoveredPublic = com.nunatv.app.util.StorageUtils.scanAndImportVideos(
+                    database.videoDao(),
+                    com.nunatv.app.util.StorageUtils.getPublicDownloadDir()
+                )
+                if (recoveredInternal + recoveredPublic > 0) {
+                    Log.d(TAG, "Memulihkan ${recoveredInternal + recoveredPublic} video offline ke database")
+                }
+
                 com.nunatv.app.downloader.YoutubeDlManager.init(applicationContext)
                 Log.d(TAG, "YoutubeDL & FFmpeg berhasil diinisialisasi")
                 // Update binary yt-dlp ke versi stable terbaru agar extractor YouTube selalu up-to-date

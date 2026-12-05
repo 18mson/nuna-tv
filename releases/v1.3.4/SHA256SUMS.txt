@@ -1,0 +1,2 @@
+1e5df5ce3d6257936e04c13431678c63efc63b035f8dee2ec12d4644bbfd3134  nuna-tv-v1.3.4-arm64-v8a.apk
+b449c14a57ada5cd2281e1e6d8734d8beb08d3999f66b3bc374a13f1a378e440  nuna-tv-v1.3.4-armeabi-v7a.apk

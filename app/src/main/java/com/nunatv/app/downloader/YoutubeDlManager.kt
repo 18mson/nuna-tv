@@ -425,68 +425,66 @@ object YoutubeDlManager {
     private suspend fun resolveViaInnertubePlayerFast(
         videoId: String,
         preferredHeight: Int
-    ): ResolvedYoutubeVideo? = withTimeoutOrNull(3800L) {
-        coroutineScope {
-            val clients = listOf(
-                Triple(
-                    "ANDROID_TESTSUITE",
-                    "1.9",
-                    "com.google.android.youtube/1.9 (Linux; U; Android 14) gzip"
-                ),
-                Triple(
-                    "ANDROID",
-                    "19.44.38",
-                    "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip"
-                ),
-                Triple(
-                    "IOS",
-                    "19.45.4",
-                    "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"
-                ),
-                Triple(
-                    "ANDROID_VR",
-                    "1.60.19",
-                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-                )
-            )
-
-            val resultChannel = Channel<ResolvedYoutubeVideo?>(clients.size)
-            val jobs = clients.map { (clientName, clientVersion, userAgent) ->
-                launch(Dispatchers.IO) {
-                    val res = fetchInnertubeSingleClient(
-                        videoId = videoId,
-                        preferredHeight = preferredHeight,
-                        clientName = clientName,
-                        clientVersion = clientVersion,
-                        userAgent = userAgent
+    ): ResolvedYoutubeVideo? {
+        var bestFallback: ResolvedYoutubeVideo? = null
+        val fastResult = withTimeoutOrNull(4500L) {
+            coroutineScope {
+                val clients = listOf(
+                    Triple(
+                        "ANDROID",
+                        "20.10.38",
+                        "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+                    ),
+                    Triple(
+                        "IOS",
+                        "20.10.4",
+                        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+                    ),
+                    Triple(
+                        "ANDROID_VR",
+                        "1.71.26",
+                        "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
                     )
-                    resultChannel.trySend(res)
-                }
-            }
+                )
 
-            var bestFallback: ResolvedYoutubeVideo? = null
-            repeat(clients.size) {
-                val candidate = resultChannel.receive()
-                if (candidate != null) {
-                    val hasMultiHd = candidate.qualityOptions.size > 1 &&
-                        candidate.qualityOptions.any { it.height >= 720 }
-                    if (hasMultiHd) {
-                        jobs.forEach { it.cancel() }
-                        return@coroutineScope candidate
-                    }
-                    val currentBestSize = bestFallback?.qualityOptions?.size ?: 0
-                    val currentBestHeight = bestFallback?.qualityOptions?.maxOfOrNull { it.height } ?: 0
-                    val candHeight = candidate.qualityOptions.maxOfOrNull { it.height } ?: 0
-                    if (bestFallback == null ||
-                        candidate.qualityOptions.size > currentBestSize ||
-                        (candidate.qualityOptions.size == currentBestSize && candHeight > currentBestHeight)
-                    ) {
-                        bestFallback = candidate
+                val resultChannel = Channel<ResolvedYoutubeVideo?>(clients.size)
+                val jobs = clients.map { (clientName, clientVersion, userAgent) ->
+                    launch(Dispatchers.IO) {
+                        val res = fetchInnertubeSingleClient(
+                            videoId = videoId,
+                            preferredHeight = preferredHeight,
+                            clientName = clientName,
+                            clientVersion = clientVersion,
+                            userAgent = userAgent
+                        )
+                        resultChannel.trySend(res)
                     }
                 }
+
+                repeat(clients.size) {
+                    val candidate = resultChannel.receive()
+                    if (candidate != null) {
+                        val hasMultiHd = candidate.qualityOptions.size > 1 &&
+                            candidate.qualityOptions.any { it.height >= 720 }
+                        if (hasMultiHd) {
+                            jobs.forEach { it.cancel() }
+                            return@coroutineScope candidate
+                        }
+                        val currentBestSize = bestFallback?.qualityOptions?.size ?: 0
+                        val currentBestHeight = bestFallback?.qualityOptions?.maxOfOrNull { it.height } ?: 0
+                        val candHeight = candidate.qualityOptions.maxOfOrNull { it.height } ?: 0
+                        if (bestFallback == null ||
+                            candidate.qualityOptions.size > currentBestSize ||
+                            (candidate.qualityOptions.size == currentBestSize && candHeight > currentBestHeight)
+                        ) {
+                            bestFallback = candidate
+                        }
+                    }
+                }
+                bestFallback
             }
-            bestFallback
         }
+        return fastResult ?: bestFallback
     }
 
     private fun fetchInnertubeSingleClient(
@@ -504,7 +502,7 @@ object YoutubeDlManager {
                         put("clientVersion", clientVersion)
                         put("hl", "id")
                         put("gl", "ID")
-                        if (clientName == "ANDROID" || clientName == "ANDROID_TESTSUITE") {
+                        if (clientName == "ANDROID") {
                             put("androidSdkVersion", 34)
                         } else if (clientName == "ANDROID_VR") {
                             put("androidSdkVersion", 32)
@@ -512,7 +510,7 @@ object YoutubeDlManager {
                             put("deviceMake", "Apple")
                             put("deviceModel", "iPhone16,2")
                             put("osName", "iPhone")
-                            put("osVersion", "18.1.0.22B83")
+                            put("osVersion", "18.3.2.22D82")
                         }
                     })
                 })
@@ -634,8 +632,22 @@ object YoutubeDlManager {
 
             if (finalOptions.isEmpty()) return null
 
-            val activeQuality = finalOptions.firstOrNull { it.height <= preferredHeight }
-                ?: finalOptions.last()
+            var verifiedOptions = finalOptions
+            var activeQuality = verifiedOptions.firstOrNull { it.height <= preferredHeight }
+                ?: verifiedOptions.last()
+
+            // Stream adaptif (video+audio terpisah) pada ANDROID/IOS kadang diblokir 403 oleh YouTube tanpa PO Token;
+            // uji 1 byte dengan cepat dan jatuhkan ke stream muxed (360p itag 18) bila terkena 403.
+            if (activeQuality.audioUrl != null && !isStreamUrlAccessible(activeQuality.videoUrl, userAgent)) {
+                val muxedOnly = verifiedOptions.filter { it.audioUrl == null }
+                if (muxedOnly.isEmpty()) {
+                    Log.w(TAG, "Stream adaptif $clientName 403 dan tidak ada opsi muxed untuk $videoId")
+                    return null
+                }
+                verifiedOptions = muxedOnly
+                activeQuality = verifiedOptions.firstOrNull { it.height <= preferredHeight }
+                    ?: verifiedOptions.last()
+            }
 
             val durationSec = videoDetails?.optString("lengthSeconds", "0")?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
             val formattedDuration = if (isLive) {
@@ -659,13 +671,31 @@ object YoutubeDlManager {
                 streamUrl = activeQuality.videoUrl,
                 audioStreamUrl = activeQuality.audioUrl,
                 activeQuality = activeQuality,
-                qualityOptions = finalOptions,
+                qualityOptions = verifiedOptions,
                 isLive = isLive,
                 userAgent = userAgent
             )
         } catch (e: Throwable) {
             Log.w(TAG, "Fast Innertube /player ($clientName) gagal untuk $videoId: ${e.message}")
             return null
+        }
+    }
+
+    private fun isStreamUrlAccessible(url: String, userAgent: String): Boolean {
+        return try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 1500
+                readTimeout = 1500
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Range", "bytes=0-0")
+            }
+            val code = conn.responseCode
+            conn.disconnect()
+            code in 200..299
+        } catch (_: Throwable) {
+            false
         }
     }
 

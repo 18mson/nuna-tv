@@ -208,6 +208,7 @@ object MediaPlaybackManager {
                             durationMs = safeDuration,
                             bufferedPositionMs = safeBuffered,
                             isBuffering = false,
+                            isLoadingStream = false,
                             isLiveStream = it.isLiveStream || player.isCurrentMediaItemLive,
                             streamLoadError = null
                         )
@@ -236,6 +237,31 @@ object MediaPlaybackManager {
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "ExoPlayer error: ${error.message}", error)
+                val snap = _state.value
+                val muxedFallback = if (
+                    snap.isRemoteStream &&
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
+                    snap.activeStreamQuality?.audioUrl != null
+                ) {
+                    snap.streamQualityOptions.firstOrNull { it.audioUrl == null }
+                } else {
+                    null
+                }
+                if (muxedFallback != null) {
+                    Log.w(TAG, "Stream adaptif 403/HTTP error, otomatis beralih ke muxed ${muxedFallback.label}")
+                    val resumePos = exoPlayer?.currentPosition?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                    _state.update {
+                        it.copy(
+                            activeStreamQuality = muxedFallback,
+                            activeAudioStreamUrl = null,
+                            isLoadingStream = false,
+                            isBuffering = true,
+                            streamLoadError = null
+                        )
+                    }
+                    prepareAndPlayStream(muxedFallback.videoUrl, null, seekMs = resumePos, userAgent = activeStreamUserAgent)
+                    return
+                }
                 _state.update {
                     it.copy(
                         isPlaying = false,

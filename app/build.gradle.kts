@@ -36,6 +36,7 @@ android {
         versionName = "1.3.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        resourceConfigurations += listOf("en", "in", "id")
     }
 
     // Pisahkan APK per arsitektur CPU agar ukuran jauh lebih kecil:
@@ -121,7 +122,8 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            useLegacyPackaging = true
+            // Gunakan default modern packaging (lebih optimal untuk Android baru).
+            useLegacyPackaging = false
         }
     }
 }

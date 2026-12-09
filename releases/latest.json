@@ -2,19 +2,19 @@
   "versionCode": 9,
   "versionName": "1.3.5",
   "title": "Nuna TV 1.3.5",
-  "notes": "- In-app update (cek, unduh, pasang) dari Pengaturan\n- Pembersihan cache APK update (manual + otomatis)\n- Verifikasi SHA256 APK update sebelum install\n- Perbaikan fallback stream/cache pemutaran\n- Dukungan signing release via keystore.properties",
+  "notes": "- In-app update (cek, unduh, pasang) dari Pengaturan\n- Pembersihan cache APK update (manual + otomatis)\n- Verifikasi SHA256 APK update sebelum install\n- Perbaikan fallback stream/cache pemutaran\n- Optimasi build (resource configs + packaging modern)",
   "publishedAt": "",
   "mandatory": false,
   "assets": {
     "arm64-v8a": {
       "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.5/nuna-tv-v1.3.5-arm64-v8a.apk",
-      "sha256": "0a79e6805e1d756af7c162d1dc76103071d835e05775040a4e346279577c6335",
-      "sizeBytes": 58227368
+      "sha256": "ee5c0d25775078721b7fb691419cf1f8210b5af7e16290dd32610c234fdb82c1",
+      "sizeBytes": 59108796
     },
     "armeabi-v7a": {
       "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.5/nuna-tv-v1.3.5-armeabi-v7a.apk",
-      "sha256": "edf0c46cf6784aac38e571b6b44d65aef0fe0052df9b6cb685c44d7812c1789a",
-      "sizeBytes": 51573644
+      "sha256": "68c116e439cf67f6c9bd6fea71aef5642237bef5bd2727dcb71a1e28b831be5e",
+      "sizeBytes": 52044356
     }
   }
 }

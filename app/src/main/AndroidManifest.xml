@@ -41,7 +41,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.NunaTV"
         android:usesCleartextTraffic="true"
-        android:extractNativeLibs="true"
         tools:targetApi="35">
 
         <activity

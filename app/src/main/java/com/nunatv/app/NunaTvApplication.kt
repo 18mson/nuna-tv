@@ -7,6 +7,7 @@ import android.os.Build
 import android.util.Log
 import com.nunatv.app.data.local.NunaDatabase
 import com.nunatv.app.downloader.DownloadService
+import com.nunatv.app.updater.AppUpdateManager
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,12 @@ class NunaTvApplication : Application() {
         // 3. Inisialisasi youtubedl-android & FFmpeg secara asynchronous di background
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                // Bersihkan sisa APK update yang tertinggal (mis. .part / file lama) agar storage tidak menumpuk
+                val cleanedUpdateFiles = AppUpdateManager.cleanupStaleUpdateArtifacts(applicationContext)
+                if (cleanedUpdateFiles > 0) {
+                    Log.d(TAG, "Membersihkan $cleanedUpdateFiles file cache update APK")
+                }
+
                 // Bersihkan sisa record gagal sebelumnya secara otomatis
                 database.videoDao().deleteAllFailed()
 

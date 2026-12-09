@@ -1,7 +1,6 @@
 package com.nunatv.app.ui.screens.settings
 
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,10 +22,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Refresh
@@ -45,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,6 +68,8 @@ import com.nunatv.app.data.preferences.VideoResolution
 import com.nunatv.app.ui.components.FocusStyle
 import com.nunatv.app.ui.components.StorageStatusCard
 import com.nunatv.app.ui.components.dpadFocusable
+import com.nunatv.app.updater.AppUpdateManager
+import com.nunatv.app.updater.UpdateCheckResult
 import com.nunatv.app.util.DeviceUtils
 import com.nunatv.app.util.StorageUtils
 import kotlinx.coroutines.launch
@@ -97,6 +101,15 @@ fun SettingsScreen(
         val dir = if (downloadPath.isNotBlank()) File(downloadPath) else StorageUtils.getDefaultDownloadDir(context)
         StorageUtils.getStorageInfo(dir)
     }
+    var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableIntStateOf(0) }
+    var updateStatusMessage by remember { mutableStateOf("") }
+    var downloadedUpdateFiles by remember { mutableStateOf(AppUpdateManager.getDownloadedUpdateFiles(context)) }
+    val preferredAbi = remember { AppUpdateManager.getPreferredAbi() }
+    val currentVersionName = remember { AppUpdateManager.getCurrentVersionName() }
+    val currentVersionCode = remember { AppUpdateManager.getCurrentVersionCode() }
 
     val colorScheme = MaterialTheme.colorScheme
 
@@ -611,7 +624,7 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (isOperatingStorage) "Memproses..." else "Amankan Video",
@@ -656,6 +669,207 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        Text(
+            text = "Pembaruan Aplikasi",
+            style = MaterialTheme.typography.titleMedium.copy(
+                color = colorScheme.primary
+            )
+        )
+        Text(
+            text = "Cek versi terbaru, unduh APK sesuai perangkat, lalu pasang manual dari aplikasi.",
+            style = MaterialTheme.typography.bodySmall.copy(color = colorScheme.onSurfaceVariant),
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
+
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerHigh),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Versi terpasang: v$currentVersionName ($currentVersionCode)",
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        color = colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                )
+                Text(
+                    text = "Arsitektur perangkat: $preferredAbi",
+                    style = MaterialTheme.typography.bodySmall.copy(color = colorScheme.onSurfaceVariant)
+                )
+
+                val latestName = updateCheckResult?.manifest?.versionName
+                val latestCode = updateCheckResult?.manifest?.versionCode
+                if (latestName != null && latestCode != null) {
+                    Text(
+                        text = "Versi terbaru: v$latestName ($latestCode)",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = if (updateCheckResult?.isUpdateAvailable == true) colorScheme.primary else colorScheme.onSurface
+                        )
+                    )
+                }
+
+                val notes = updateCheckResult?.manifest?.notes?.trim().orEmpty()
+                if (notes.isNotBlank()) {
+                    Text(
+                        text = notes.lineSequence().take(4).joinToString("\n"),
+                        style = MaterialTheme.typography.bodySmall.copy(color = colorScheme.onSurfaceVariant)
+                    )
+                }
+
+                if (updateStatusMessage.isNotBlank()) {
+                    Text(
+                        text = updateStatusMessage,
+                        style = MaterialTheme.typography.bodySmall.copy(color = colorScheme.onSurfaceVariant)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (isCheckingUpdate || isDownloadingUpdate) return@Button
+                            isCheckingUpdate = true
+                            updateStatusMessage = "Memeriksa pembaruan..."
+                            coroutineScope.launch {
+                                try {
+                                    val result = AppUpdateManager.checkForUpdate(context)
+                                    updateCheckResult = result
+                                    updateStatusMessage = when {
+                                        result.errorMessage != null && !result.isUpdateAvailable -> result.errorMessage
+                                        result.isUpdateAvailable -> "Pembaruan tersedia. Siap diunduh."
+                                        else -> "Aplikasi sudah versi terbaru."
+                                    }
+                                } catch (e: Exception) {
+                                    updateStatusMessage = "Gagal cek pembaruan: ${e.message ?: "unknown error"}"
+                                } finally {
+                                    isCheckingUpdate = false
+                                }
+                            }
+                        },
+                        enabled = !isCheckingUpdate && !isDownloadingUpdate,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isCheckingUpdate) "Mengecek..." else "Cek Pembaruan", fontSize = 12.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val result = updateCheckResult
+                            val asset = result?.matchedAsset
+                            val manifest = result?.manifest
+                            if (isCheckingUpdate || isDownloadingUpdate || result?.isUpdateAvailable != true || asset == null || manifest == null) {
+                                if (result?.isUpdateAvailable != true) {
+                                    Toast.makeText(context, "Belum ada pembaruan yang siap diunduh.", Toast.LENGTH_SHORT).show()
+                                }
+                                return@OutlinedButton
+                            }
+                            isDownloadingUpdate = true
+                            updateDownloadProgress = 0
+                            updateStatusMessage = "Mengunduh pembaruan..."
+                            coroutineScope.launch {
+                                try {
+                                    val apkFile = AppUpdateManager.downloadUpdate(
+                                        context = context,
+                                        asset = asset,
+                                        versionName = manifest.versionName
+                                    ) { progress ->
+                                        updateDownloadProgress = progress
+                                        updateStatusMessage = "Mengunduh pembaruan... $progress%"
+                                    }
+                                    downloadedUpdateFiles = AppUpdateManager.getDownloadedUpdateFiles(context)
+                                    updateStatusMessage = "Unduhan selesai. Membuka pemasang..."
+                                    if (!AppUpdateManager.canRequestPackageInstalls(context)) {
+                                        Toast.makeText(
+                                            context,
+                                            "Izinkan pemasangan dari sumber ini untuk melanjutkan update.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        context.startActivity(AppUpdateManager.createUnknownAppSourcesIntent(context))
+                                    } else {
+                                        context.startActivity(AppUpdateManager.createInstallIntent(context, apkFile))
+                                    }
+                                } catch (e: Exception) {
+                                    updateStatusMessage = "Gagal mengunduh update: ${e.message ?: "unknown error"}"
+                                    Toast.makeText(context, updateStatusMessage, Toast.LENGTH_LONG).show()
+                                } finally {
+                                    isDownloadingUpdate = false
+                                }
+                            }
+                        },
+                        enabled = !isCheckingUpdate && !isDownloadingUpdate && updateCheckResult?.isUpdateAvailable == true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (isDownloadingUpdate) "Unduh $updateDownloadProgress%" else "Unduh & Pasang",
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val deleted = AppUpdateManager.cleanupUpdateCache(context)
+                        downloadedUpdateFiles = AppUpdateManager.getDownloadedUpdateFiles(context)
+                        updateStatusMessage = if (deleted > 0) {
+                            "Cache APK update dibersihkan ($deleted file)."
+                        } else {
+                            "Tidak ada file APK update yang perlu dibersihkan."
+                        }
+                        Toast.makeText(context, updateStatusMessage, Toast.LENGTH_SHORT).show()
+                    },
+                    enabled = !isCheckingUpdate && !isDownloadingUpdate,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Bersihkan Cache APK Update", fontSize = 12.sp)
+                }
+
+                if (downloadedUpdateFiles.isNotEmpty()) {
+                    Text(
+                        text = "File APK update tersimpan (${downloadedUpdateFiles.size}):",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                    downloadedUpdateFiles.take(3).forEach { file ->
+                        Text(
+                            text = "- ${file.name} (${StorageUtils.formatFileSize(file.length())})",
+                            style = MaterialTheme.typography.bodySmall.copy(color = colorScheme.onSurfaceVariant)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Catatan: pemasangan tetap perlu konfirmasi sistem Android. File APK update bisa dibersihkan kapan saja dari tombol di atas.",
+                    style = MaterialTheme.typography.bodySmall.copy(color = colorScheme.onSurfaceVariant)
+                )
             }
         }
 

@@ -2,6 +2,21 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.3.5] - 2026-12-09
+
+Pembaruan mekanisme update aplikasi dari dalam aplikasi (cek update, unduh APK sesuai ABI, pasang lewat installer Android) serta pembersihan cache APK update.
+
+### Ditambahkan
+- **Pembaruan Aplikasi (In-App Update)** di layar Pengaturan: cek versi terbaru, tampilkan info versi/ABI, unduh APK update sesuai arsitektur perangkat (`arm64-v8a` / `armeabi-v7a`), lalu buka installer Android.
+- **Verifikasi SHA256** untuk APK update sebelum proses pemasangan (jika hash tersedia di manifest).
+- **Pembersihan Cache APK Update**: tombol manual di Pengaturan, pembersihan otomatis file update lama/stale saat aplikasi dibuka, dan pembersihan APK lama setelah unduhan update baru berhasil.
+- **Manifest Update (`latest.json`) + script generator** (`scripts/generate_latest_json.py`) untuk menyiapkan metadata rilis GitHub.
+- **Konfigurasi signing release via `keystore.properties`** (template: `keystore.properties.example`) agar rilis dapat ditandatangani konsisten untuk update in-app.
+
+### Catatan
+- Instalasi update tetap memerlukan konfirmasi pengguna Android (tidak silent install).
+- Untuk distribusi publik, gunakan signing release yang konsisten dan unggah APK + `latest.json` ke GitHub Release.
+
 ## [1.3.4] - 2026-12-05
 
 Pembaruan filter video khusus proyektor/ruangan terang (`Normal`, `Cerah`, `Proyektor`), perbaikan pemulihan video offline & migrasi database yang aman, serta penyempurnaan navigasi remote TV (`versionCode = 8`).

@@ -17,9 +17,9 @@ local.properties
 captures/
 *.hprof
 
-# Android signing & packages (kecuali APK rilis terversi di releases/)
+# Android signing & packages
+# APK/AAB tidak disimpan di git (gunakan GitHub Releases assets). Simpan checksum/manifest saja.
 *.apk
-!releases/**/*.apk
 *.aab
 *.ap_
 *.dex

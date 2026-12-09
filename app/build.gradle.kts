@@ -74,13 +74,11 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                // Fallback lokal agar build release tetap jalan sebelum keystore release disiapkan.
-                // Untuk distribusi publik/update in-app, WAJIB pakai keystore release tetap.
-                signingConfigs.getByName("debug")
-            }
+            // PENTING: rilis publik v1.3.4 dan sebelumnya memakai debug signing.
+            // Gunakan debug signing dulu agar user bisa update/install tanpa uninstall.
+            // Jika nanti migrasi ke release keystore baru, naikkan strategi migrasi signing (butuh uninstall manual).
+            signingConfig = signingConfigs.getByName("debug")
+
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

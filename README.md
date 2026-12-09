@@ -21,7 +21,7 @@ adb install -r releases/v1.3.5/nuna-tv-v1.3.5-arm64-v8a.apk
 adb -s <IP_TV>:5555 install -r releases/v1.3.5/nuna-tv-v1.3.5-armeabi-v7a.apk
 ```
 
-Catatan build: konfigurasi release mendukung signing keystore tetap via `keystore.properties` (lihat `keystore.properties.example`). Pastikan file keystore dan password valid saat build rilis publik agar update in-app bisa terpasang mulus.
+Catatan build: rilis `v1.3.4` dan `v1.3.5` saat ini ditandatangani dengan **debug signing** agar kompatibel untuk update langsung (tanpa uninstall) dari rilis sebelumnya. Konfigurasi `keystore.properties` tetap disiapkan untuk migrasi ke release keystore tetap di rilis berikutnya (migrasi key akan butuh strategi uninstall/reinstall).
 
 Catatan ukuran: APK v1.3.5 saat ini masih ~56 MB (`arm64-v8a`) / ~50 MB (`armeabi-v7a`) karena paket native `youtubedl-android` + FFmpeg. Untuk ukuran repo/distribusi yang lebih optimal, unggah APK sebagai aset GitHub Release (bukan commit biner besar ke git) dan gunakan `releases/latest.json` untuk in-app update.
 

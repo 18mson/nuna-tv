@@ -4,24 +4,24 @@ Nuna TV adalah aplikasi pemutar YouTube dan pengelola video offline untuk Androi
 
 ## Unduh APK (v1.3.5)
 
-Rilis source/app terbaru: `v1.3.5` (`versionCode = 9`). APK rilis publik terakhir yang saat ini tersedia di repo ini masih `v1.3.4` di [`releases/v1.3.4/`](releases/v1.3.4) (checksum: [`SHA256SUMS.txt`](releases/v1.3.4/SHA256SUMS.txt)). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
+APK release terbaru (`v1.3.5`, `versionCode = 9`) tersimpan di direktori [`releases/v1.3.5/`](releases/v1.3.5) beserta berkas checksum [`SHA256SUMS.txt`](releases/v1.3.5/SHA256SUMS.txt). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
 
-| Target Perangkat | Arsitektur ABI | Ukuran | Berkas APK (rilis publik terakhir) |
+| Target Perangkat | Arsitektur ABI | Ukuran | Berkas APK |
 | :--- | :--- | :--- | :--- |
-| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | 56 MB | [nuna-tv-v1.3.4-arm64-v8a.apk](releases/v1.3.4/nuna-tv-v1.3.4-arm64-v8a.apk) |
-| Android TV dan proyektor 32-bit | `armeabi-v7a` | 49 MB | [nuna-tv-v1.3.4-armeabi-v7a.apk](releases/v1.3.4/nuna-tv-v1.3.4-armeabi-v7a.apk) |
+| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | 56 MB | [nuna-tv-v1.3.5-arm64-v8a.apk](releases/v1.3.5/nuna-tv-v1.3.5-arm64-v8a.apk) |
+| Android TV dan proyektor 32-bit | `armeabi-v7a` | 49 MB | [nuna-tv-v1.3.5-armeabi-v7a.apk](releases/v1.3.5/nuna-tv-v1.3.5-armeabi-v7a.apk) |
 
 Contoh pemasangan melalui ADB:
 
 ```bash
 # Untuk ponsel Android (arm64-v8a)
-adb install -r releases/v1.3.4/nuna-tv-v1.3.4-arm64-v8a.apk
+adb install -r releases/v1.3.5/nuna-tv-v1.3.5-arm64-v8a.apk
 
 # Untuk Android TV / proyektor (armeabi-v7a)
-adb -s <IP_TV>:5555 install -r releases/v1.3.4/nuna-tv-v1.3.4-armeabi-v7a.apk
+adb -s <IP_TV>:5555 install -r releases/v1.3.5/nuna-tv-v1.3.5-armeabi-v7a.apk
 ```
 
-Catatan build: konfigurasi release mendukung signing keystore tetap via `keystore.properties` (lihat `keystore.properties.example`). Jika `keystore.properties` belum diisi, build release akan fallback ke debug signing untuk kebutuhan lokal. Untuk distribusi publik/update in-app, gunakan keystore release yang konsisten.
+Catatan build: konfigurasi release mendukung signing keystore tetap via `keystore.properties` (lihat `keystore.properties.example`). Pastikan file keystore dan password valid saat build rilis publik agar update in-app bisa terpasang mulus.
 
 ## Fitur Utama
 

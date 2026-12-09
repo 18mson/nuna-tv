@@ -1,20 +1,20 @@
 {
-  "versionCode": 10,
-  "versionName": "1.3.6",
-  "title": "Nuna TV 1.3.6",
-  "notes": "- Inisialisasi yt-dlp yang gagal pada APK release telah diperbaiki\n- Fallback stream adaptif ke stream muxed atau yt-dlp saat pemutaran gagal\n- Tombol Coba Lagi mengambil URL stream baru",
+  "versionCode": 11,
+  "versionName": "1.3.7",
+  "title": "Nuna TV 1.3.7",
+  "notes": "- Perbaikan deteksi file hasil unduhan pada filesystem Android dengan timestamp berpresisi detik",
   "publishedAt": "",
   "mandatory": false,
   "assets": {
     "arm64-v8a": {
-      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.6/nuna-tv-v1.3.6-arm64-v8a.apk",
-      "sha256": "d60d12019905af8cd36a53745d697aece17d8d0a5bd4536f975f4de2c988b137",
-      "sizeBytes": 57759040
+      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.7/nuna-tv-v1.3.7-arm64-v8a.apk",
+      "sha256": "363aab826ee0e79f732d41e875495a1325fafa79530c98a7a960d3019018d199",
+      "sizeBytes": 57759232
     },
     "armeabi-v7a": {
-      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.6/nuna-tv-v1.3.6-armeabi-v7a.apk",
-      "sha256": "be0309931aa60795c40f9d423d8ed216863494a22dddf1c25bf52834fc9eaf08",
-      "sizeBytes": 51105316
+      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.7/nuna-tv-v1.3.7-armeabi-v7a.apk",
+      "sha256": "e99fa71c395d63ae9ad247e80766d0d4c431a309c6c9bb1963b09709e2e6f125",
+      "sizeBytes": 51105504
     }
   }
 }

@@ -846,6 +846,7 @@ object YoutubeDlManager {
             }
 
             val targetUrl = cleanUrl(videoUrl)
+            val videoId = extractVideoId(targetUrl)
             // Template nama file unik berdasarkan judul dan id
             val outputTemplate = "${destDirectory.absolutePath}/%(title).80s-[%(id)s].%(ext)s"
 
@@ -861,6 +862,7 @@ object YoutubeDlManager {
 
             for (args in extractorCandidates) {
                 try {
+                    val attemptStartedAt = System.currentTimeMillis()
                     val request = YoutubeDLRequest(targetUrl).apply {
                         addOption("-f", formatSpec)
                         addOption("-o", outputTemplate)
@@ -925,9 +927,17 @@ object YoutubeDlManager {
 
                     Log.d(TAG, "Download selesai: ${response.out}")
 
-                    // Cari file yang baru dibuat di direktori tujuan yang cocok
+                    // Jangan mengembalikan file lama dari unduhan sebelumnya.
                     val downloadedFiles = destDirectory.listFiles { file ->
-                        file.isFile && (file.extension == "mp4" || file.extension == "mkv" || file.extension == "m4a" || file.extension == "webm")
+                        file.isFile &&
+                            (videoId == null || file.name.contains("[$videoId]")) &&
+                            (file.extension.equals("mp4", true) ||
+                                file.extension.equals("mkv", true) ||
+                                file.extension.equals("m4a", true) ||
+                                file.extension.equals("webm", true)) &&
+                            // Some Android filesystems round timestamps down to whole
+                            // seconds, so allow a small window before the attempt start.
+                            file.lastModified() >= attemptStartedAt - 2_000L
                     }?.sortedByDescending { it.lastModified() }
 
                     val found = downloadedFiles?.firstOrNull()

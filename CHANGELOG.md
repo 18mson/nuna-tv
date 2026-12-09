@@ -2,6 +2,13 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.3.7] - 2026-12-09
+
+Perbaikan deteksi file hasil unduhan pada filesystem Android dengan timestamp berpresisi detik (`versionCode = 11`).
+
+### Diperbaiki
+- **Deteksi hasil unduhan**: Memberi toleransi timestamp 2 detik agar file yang berhasil diunduh tidak dianggap hilang pada filesystem yang membulatkan waktu modifikasi.
+
 ## [1.3.6] - 2026-12-09
 
 Perbaikan pemutaran video YouTube di ponsel dan inisialisasi yt-dlp pada APK release (`versionCode = 10`).

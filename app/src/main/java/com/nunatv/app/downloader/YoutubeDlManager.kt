@@ -193,9 +193,16 @@ object YoutubeDlManager {
                 streamCache.remove(cacheKey)
             }
 
-            // Jalur cepat: Innertube /youtubei/v1/player tanpa overhead Python/yt-dlp
+            // Jalur cepat: Innertube /youtubei/v1/player tanpa overhead Python/yt-dlp.
+            // Kegagalan di jalur cepat tidak boleh menggagalkan seluruh proses; selalu
+            // lanjut ke fallback yt-dlp agar pemutaran tidak langsung berakhir error.
             if (fallbackId.isNotBlank()) {
-                val fastResolved = resolveViaInnertubePlayerFast(fallbackId, preferredHeight)
+                val fastResolved = try {
+                    resolveViaInnertubePlayerFast(fallbackId, preferredHeight)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Jalur cepat Innertube gagal untuk $fallbackId: ${e.message}")
+                    null
+                }
                 if (fastResolved != null) {
                     streamCache[cacheKey] = System.currentTimeMillis() to fastResolved
                     return@withContext fastResolved
@@ -406,6 +413,25 @@ object YoutubeDlManager {
         val fallbackId = extractVideoId(targetUrl) ?: ""
         val cacheKey = if (fallbackId.isNotBlank()) "$fallbackId:$preferredHeight" else "$targetUrl:$preferredHeight"
         streamCache[cacheKey] = System.currentTimeMillis() to resolved
+    }
+
+    /**
+     * Hapus hasil resolve yang tersimpan. Dipakai saat pemutaran gagal agar tombol
+     * "Coba Lagi" mengambil URL stream baru, bukan mengulang URL yang sudah kedaluwarsa/403.
+     */
+    fun invalidateStreamCache(videoUrl: String, preferredHeight: Int) {
+        val targetUrl = cleanUrl(videoUrl)
+        val fallbackId = extractVideoId(targetUrl) ?: ""
+        val cacheKey = if (fallbackId.isNotBlank()) "$fallbackId:$preferredHeight" else "$targetUrl:$preferredHeight"
+        streamCache.remove(cacheKey)
+    }
+
+    /**
+     * Hapus semua cache stream. Dipakai saat pengguna menekan Coba Lagi agar video
+     * lain yang ikut rusak (mis. URL googlevideo kedaluwarsa) juga di-resolve ulang.
+     */
+    fun invalidateAllStreamCache() {
+        streamCache.clear()
     }
 
     /**
@@ -637,13 +663,18 @@ object YoutubeDlManager {
                 ?: verifiedOptions.last()
 
             // Stream adaptif (video+audio terpisah) pada ANDROID/IOS kadang diblokir 403 oleh YouTube tanpa PO Token;
-            // uji 1 byte dengan cepat dan jatuhkan ke stream muxed (360p itag 18) bila terkena 403.
-            if (activeQuality.audioUrl != null && !isStreamUrlAccessible(activeQuality.videoUrl, userAgent)) {
+            // uji 1 byte dengan cepat dan jatuhkan ke stream muxed (360p itag 18) bila benar-benar diblokir.
+            val activeAudioUrl = activeQuality.audioUrl
+            val activeStreamBlocked = activeAudioUrl != null &&
+                (!isStreamUrlAccessible(activeQuality.videoUrl, userAgent) ||
+                    !isStreamUrlAccessible(activeAudioUrl, userAgent))
+            if (activeStreamBlocked) {
                 val muxedOnly = verifiedOptions.filter { it.audioUrl == null }
                 if (muxedOnly.isEmpty()) {
-                    Log.w(TAG, "Stream adaptif $clientName 403 dan tidak ada opsi muxed untuk $videoId")
+                    Log.w(TAG, "Stream adaptif $clientName diblokir dan tidak ada opsi muxed untuk $videoId")
                     return null
                 }
+                Log.w(TAG, "Stream adaptif $clientName diblokir, beralih ke muxed untuk $videoId")
                 verifiedOptions = muxedOnly
                 activeQuality = verifiedOptions.firstOrNull { it.height <= preferredHeight }
                     ?: verifiedOptions.last()
@@ -682,6 +713,7 @@ object YoutubeDlManager {
     }
 
     private fun isStreamUrlAccessible(url: String, userAgent: String): Boolean {
+        if (!url.startsWith("http", ignoreCase = true)) return true
         return try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -689,13 +721,26 @@ object YoutubeDlManager {
                 readTimeout = 1500
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Referer", "https://www.youtube.com/")
+                setRequestProperty("Origin", "https://www.youtube.com")
                 setRequestProperty("Range", "bytes=0-0")
             }
             val code = conn.responseCode
             conn.disconnect()
-            code in 200..299
-        } catch (_: Throwable) {
-            false
+            when {
+                code in 200..399 -> true
+                // Hanya status yang benar-benar menandakan URL ditolak/kedaluwarsa.
+                code == 403 || code == 404 || code == 410 -> {
+                    Log.w(TAG, "Stream URL ditolak (HTTP $code)")
+                    false
+                }
+                // 429/5xx bisa transien; biarkan ExoPlayer yang mencoba dan memutuskan.
+                else -> true
+            }
+        } catch (e: Throwable) {
+            // Jangan anggap URL rusak hanya karena gangguan jaringan sesaat.
+            Log.w(TAG, "Gagal memeriksa URL stream: ${e.message}")
+            true
         }
     }
 

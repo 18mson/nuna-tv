@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.3.6] - 2026-12-09
+
+Perbaikan pemutaran video YouTube di ponsel dan inisialisasi yt-dlp pada APK release (`versionCode = 10`).
+
+### Diperbaiki
+- **Inisialisasi yt-dlp di APK release**: Mengembalikan ekstraksi pustaka native agar `libpython.zip.so` tersedia di `nativeLibraryDir`; konfigurasi packaging sebelumnya menyebabkan yt-dlp gagal diinisialisasi.
+- **Fallback pemutaran stream**: Saat stream adaptif gagal, pemutar mencoba stream muxed, lalu mencoba ulang melalui yt-dlp jika opsi muxed tidak tersedia.
+- **Coba Lagi**: Cache URL stream yang gagal dibuang agar pemutaran ulang memperoleh URL baru.
+
 ## [1.3.5] - 2026-12-09
 
 Pembaruan mekanisme update aplikasi dari dalam aplikasi (cek update, unduh APK sesuai ABI, pasang lewat installer Android) serta pembersihan cache APK update.

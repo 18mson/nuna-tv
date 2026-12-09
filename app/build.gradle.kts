@@ -32,8 +32,8 @@ android {
         applicationId = "com.nunatv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.3.5"
+        versionCode = 10
+        versionName = "1.3.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("en", "in", "id")
@@ -120,8 +120,11 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            // Gunakan default modern packaging (lebih optimal untuk Android baru).
-            useLegacyPackaging = false
+            // WAJIB true: youtubedl-android membaca libpython/libffmpeg langsung dari
+            // ApplicationInfo.nativeLibraryDir. Dengan useLegacyPackaging = false,
+            // file .so tidak diekstrak ke direktori tersebut sehingga inisialisasi
+            // yt-dlp (jalur fallback pemutaran & download) gagal total.
+            useLegacyPackaging = true
         }
     }
 }

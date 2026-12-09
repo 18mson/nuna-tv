@@ -99,13 +99,20 @@ object MediaPlaybackManager {
     private var upNextQueue = listOf<DownloadedVideoEntity>()
     private var lastRetryAction: (() -> Unit)? = null
     private var activeStreamUserAgent: String? = null
+    private var ytDlpRecoveryAttemptedVideoId: String? = null
 
     private val _state = MutableStateFlow(MediaPlaybackState())
     val state: StateFlow<MediaPlaybackState> = _state.asStateFlow()
 
+    // URL googlevideo hasil ekstraksi Innertube menolak request tanpa Range atau dengan
+    // range terbuka. Gunakan rentang awal terbatas; saat seek, ExoPlayer menimpanya dengan
+    // rentang posisi yang diminta.
+    private val streamDefaultRequestProperties = mapOf("Range" to "bytes=0-1048575")
+
     private val httpDataSourceFactory by lazy {
         DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(streamDefaultRequestProperties)
             .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
     }
 
@@ -238,9 +245,13 @@ object MediaPlaybackManager {
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "ExoPlayer error: ${error.message}", error)
                 val snap = _state.value
+                Log.e(TAG, "Stream gagal: HTTP error code=${error.errorCodeName}, kualitas=${snap.activeStreamQuality?.label}, adaptive=${snap.activeAudioStreamUrl != null}")
+                // URL googlevideo bisa kedaluwarsa/ditolak; buang cache agar Coba Lagi
+                // tidak mengulang URL yang sama.
+                snap.currentVideo?.originalUrl?.takeIf { it.isNotBlank() }?.let { failedUrl ->
+                    YoutubeDlManager.invalidateStreamCache(failedUrl, preferredHeightForResolve)
+                }
                 val muxedFallback = if (
-                    snap.isRemoteStream &&
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
                     snap.activeStreamQuality?.audioUrl != null
                 ) {
                     snap.streamQualityOptions.firstOrNull { it.audioUrl == null }
@@ -248,7 +259,7 @@ object MediaPlaybackManager {
                     null
                 }
                 if (muxedFallback != null) {
-                    Log.w(TAG, "Stream adaptif 403/HTTP error, otomatis beralih ke muxed ${muxedFallback.label}")
+                    Log.w(TAG, "Stream adaptif gagal, otomatis beralih ke muxed ${muxedFallback.label}")
                     val resumePos = exoPlayer?.currentPosition?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                     _state.update {
                         it.copy(
@@ -260,6 +271,58 @@ object MediaPlaybackManager {
                         )
                     }
                     prepareAndPlayStream(muxedFallback.videoUrl, null, seekMs = resumePos, userAgent = activeStreamUserAgent)
+                    return
+                }
+                val failedVideo = snap.currentVideo
+                if (snap.isRemoteStream &&
+                    failedVideo != null &&
+                    ytDlpRecoveryAttemptedVideoId != failedVideo.videoId
+                ) {
+                    ytDlpRecoveryAttemptedVideoId = failedVideo.videoId
+                    val resumePos = exoPlayer?.currentPosition?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                    _state.update {
+                        it.copy(isLoadingStream = true, isBuffering = false, streamLoadError = null)
+                    }
+                    resolveJob?.cancel()
+                    resolveJob = managerScope.launch {
+                        val recovered = YoutubeDlManager.resolveViaYtDlpOnly(
+                            context = appContext ?: return@launch,
+                            videoUrl = failedVideo.originalUrl,
+                            preferredHeight = preferredHeightForResolve
+                        )
+                        if (_state.value.currentVideo?.videoId != failedVideo.videoId) return@launch
+                        if (recovered == null) {
+                            _state.update {
+                                it.copy(
+                                    isLoadingStream = false,
+                                    streamLoadError = "Gagal memutar stream. Ketuk Coba Lagi untuk mencoba ulang."
+                                )
+                            }
+                            return@launch
+                        }
+                        activeStreamUserAgent = recovered.userAgent
+                        _state.update { current ->
+                            val updatedVideo = current.currentVideo?.copy(
+                                localFilePath = recovered.streamUrl,
+                                resolution = recovered.activeQuality.label
+                            ) ?: return@update current
+                            current.copy(
+                                currentVideo = updatedVideo,
+                                activeAudioStreamUrl = recovered.audioStreamUrl,
+                                activeStreamQuality = recovered.activeQuality,
+                                streamQualityOptions = recovered.qualityOptions,
+                                isLiveStream = recovered.isLive,
+                                isLoadingStream = false,
+                                streamLoadError = null
+                            )
+                        }
+                        prepareAndPlayStream(
+                            recovered.streamUrl,
+                            recovered.audioStreamUrl,
+                            seekMs = resumePos,
+                            userAgent = recovered.userAgent
+                        )
+                    }
                     return
                 }
                 _state.update {
@@ -656,6 +719,9 @@ object MediaPlaybackManager {
     }
 
     fun retryLoadStream() {
+        // Paksa resolve ulang; cache bisa berisi URL yang sudah kedaluwarsa atau 403.
+        YoutubeDlManager.invalidateAllStreamCache()
+        ytDlpRecoveryAttemptedVideoId = null
         lastRetryAction?.invoke()
     }
 
@@ -684,6 +750,7 @@ object MediaPlaybackManager {
         } else {
             DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
+                .setDefaultRequestProperties(streamDefaultRequestProperties)
                 .setUserAgent(userAgent)
         }
     }

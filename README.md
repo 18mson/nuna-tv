@@ -4,21 +4,21 @@ Nuna TV adalah aplikasi pemutar YouTube dan pengelola video offline untuk Androi
 
 ## Unduh APK (v1.3.5)
 
-APK release terbaru (`v1.3.5`, `versionCode = 9`) tersimpan di direktori [`releases/v1.3.5/`](releases/v1.3.5) beserta berkas checksum [`SHA256SUMS.txt`](releases/v1.3.5/SHA256SUMS.txt). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
+APK release terbaru (`v1.3.5`, `versionCode = 9`) didistribusikan lewat **GitHub Releases** (bukan file biner APK di dalam repo). Cek daftar rilis di [GitHub Releases](https://github.com/18mson/nuna-tv/releases) dan metadata update in-app di [`releases/latest.json`](releases/latest.json). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
 
-| Target Perangkat | Arsitektur ABI | Ukuran | Berkas APK |
+| Target Perangkat | Arsitektur ABI | Ukuran (perkiraan) | Berkas APK |
 | :--- | :--- | :--- | :--- |
-| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | 56 MB | [nuna-tv-v1.3.5-arm64-v8a.apk](releases/v1.3.5/nuna-tv-v1.3.5-arm64-v8a.apk) |
-| Android TV dan proyektor 32-bit | `armeabi-v7a` | 49 MB | [nuna-tv-v1.3.5-armeabi-v7a.apk](releases/v1.3.5/nuna-tv-v1.3.5-armeabi-v7a.apk) |
+| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | ~56 MB | [nuna-tv-v1.3.5-arm64-v8a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.5/nuna-tv-v1.3.5-arm64-v8a.apk) |
+| Android TV dan proyektor 32-bit | `armeabi-v7a` | ~50 MB | [nuna-tv-v1.3.5-armeabi-v7a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.5/nuna-tv-v1.3.5-armeabi-v7a.apk) |
 
-Contoh pemasangan melalui ADB:
+Contoh pemasangan melalui ADB (setelah APK diunduh):
 
 ```bash
 # Untuk ponsel Android (arm64-v8a)
-adb install -r releases/v1.3.5/nuna-tv-v1.3.5-arm64-v8a.apk
+adb install -r nuna-tv-v1.3.5-arm64-v8a.apk
 
 # Untuk Android TV / proyektor (armeabi-v7a)
-adb -s <IP_TV>:5555 install -r releases/v1.3.5/nuna-tv-v1.3.5-armeabi-v7a.apk
+adb -s <IP_TV>:5555 install -r nuna-tv-v1.3.5-armeabi-v7a.apk
 ```
 
 Catatan build: rilis `v1.3.4` dan `v1.3.5` saat ini ditandatangani dengan **debug signing** agar kompatibel untuk update langsung (tanpa uninstall) dari rilis sebelumnya. Konfigurasi `keystore.properties` tetap disiapkan untuk migrasi ke release keystore tetap di rilis berikutnya (migrasi key akan butuh strategi uninstall/reinstall).

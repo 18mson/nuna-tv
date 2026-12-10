@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [Unreleased]
+
+### Diperbaiki & Dioptimalkan
+- **Download stuck di 0%**: Mengatasi unduhan yang menggantung di badge 0% selamanya. Record `QUEUED`/`DOWNLOADING` orphan dari proses yang mati di tengah jalan kini dibersihkan otomatis saat aplikasi dibuka (`deleteStaleDownloads`) dan saat download ulang dicoba; exception apa pun selama proses download kini menangani pembersihan record + notifikasi gagal, bukan meninggalkan kartu yatim.
+- **Unduhan mulai lebih cepat**: Metadata kartu (judul, channel, durasi, thumbnail, kategori/tag) diambil lewat jalur cepat Innertube/cache resolve pemutaran, bukan ekstraksi yt-dlp penuh yang sebelumnya diulang lagi di fase download. Timeout fase metadata dibatasi 15 detik dan bila gagal unduhan langsung lanjut dengan metadata fallback. Notifikasi menampilkan teks tahap (“Mengambil info…”, “Memilih format…”, “Video/Audio/Menggabungkan”) dan badge kartu saat menyiapkan berubah dari “0%” menjadi “Menyiapkan…”.
+- **Update yt-dlp dibatasi**: Pengecekan/update binary yt-dlp saat aplikasi dibuka kini maksimal sekali per 24 jam, agar tidak bersaing dengan inisialisasi Python saat unduhan pertama dimulai.
+- **Filter Proyektor/ruangan terang**: Kontras preset **Cerah** dan **Proyektor** kini di-anchor di pivot midtone alih-alih offset kecerahan positif, sehingga titik hitam tetap hitam (tidak terangkat menjadi abu-abu oleh cahaya lampu) dan separasi tonal wajah/garis tetap terbaca di ruangan terang.
+- **Fokus tombol Pengaturan konsisten di TV/proyektor**: Tombol **Amankan Video**, **Pindai/Impor**, **Cek Pembaruan**, **Unduh & Pasang**, dan **Bersihkan Cache APK Update** kini memakai `dpadFocusable` gaya `PILL` yang sama dengan kartu opsi Pengaturan lainnya (border + scale saat fokus), dengan parameter `hasOwnFocusable` di `dpadFocusable` untuk menghindari focus node ganda pada Material Button.
+
 ## [1.3.7] - 2026-12-09
 
 Perbaikan deteksi file hasil unduhan pada filesystem Android dengan timestamp berpresisi detik (`versionCode = 11`).

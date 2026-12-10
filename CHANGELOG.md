@@ -2,7 +2,9 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
-## [Unreleased]
+## [1.3.8] - 2026-12-10
+
+Perbaikan download yang stuck/lama memulai, filter Proyektor untuk ruangan terang, dan konsistensi fokus tombol Pengaturan di TV/proyektor (`versionCode = 12`).
 
 ### Diperbaiki & Dioptimalkan
 - **Download stuck di 0%**: Mengatasi unduhan yang menggantung di badge 0% selamanya. Record `QUEUED`/`DOWNLOADING` orphan dari proses yang mati di tengah jalan kini dibersihkan otomatis saat aplikasi dibuka (`deleteStaleDownloads`) dan saat download ulang dicoba; exception apa pun selama proses download kini menangani pembersihan record + notifikasi gagal, bukan meninggalkan kartu yatim.

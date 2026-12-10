@@ -630,17 +630,29 @@ fun PlayerScreen(
                     if (projectorVideoMode == ProjectorVideoMode.NORMAL) {
                         surfaceView.setLayerPaint(null)
                     } else {
-                        val (brightness, contrast, saturation) = when (projectorVideoMode) {
-                            ProjectorVideoMode.NORMAL -> Triple(0f, 1f, 1f)
-                            ProjectorVideoMode.BRIGHT -> Triple(12f, 1.08f, 1.12f)
-                            ProjectorVideoMode.PROJECTOR -> Triple(24f, 1.16f, 1.25f)
+                        // Kontras TIDAK boleh di-anchor di hitam (offset positif murni):
+                        // pada proyektor + cahaya lampu titik hitam sudah terangkat
+                        // menjadi abu-abu oleh cahaya ruangan, dan offset positif
+                        // hanya menaikkannya lebih jauh sehingga garis hitam dan
+                        // bentuk wajah makin pudar. Karena itu kontras di-anchor di
+                        // pivot tengah (out = contrast*x + offset dengan
+                        // offset = shift - (contrast-1)*pivot) dan shift kecil hanya
+                        // menaikkan midtone (kulit/wajah), sementara hitam dikembalikan
+                        // ke titiknya. Contoh Proyektor: hitam 0->0, 60->54,
+                        // wajah 128->151, 180->224 (highlight terang terpotong halus
+                        // di 255), dengan separasi tonal diperbesar 1.42x.
+                        val (shift, contrast, saturation, pivot) = when (projectorVideoMode) {
+                            ProjectorVideoMode.NORMAL -> floatArrayOf(0f, 1f, 1f, 0.5f)
+                            ProjectorVideoMode.BRIGHT -> floatArrayOf(14f, 1.12f, 1.15f, 0.50f)
+                            ProjectorVideoMode.PROJECTOR -> floatArrayOf(18f, 1.42f, 1.35f, 0.46f)
                         }
+                        val brightnessOffset = shift - (contrast - 1f) * pivot * 255f
                         val colorMatrix = ColorMatrix().apply {
                             setSaturation(saturation)
                             val contrastMatrix = ColorMatrix(floatArrayOf(
-                                contrast, 0f, 0f, 0f, brightness,
-                                0f, contrast, 0f, 0f, brightness,
-                                0f, 0f, contrast, 0f, brightness,
+                                contrast, 0f, 0f, 0f, brightnessOffset,
+                                0f, contrast, 0f, 0f, brightnessOffset,
+                                0f, 0f, contrast, 0f, brightnessOffset,
                                 0f, 0f, 0f, 1f, 0f
                             ))
                             postConcat(contrastMatrix)

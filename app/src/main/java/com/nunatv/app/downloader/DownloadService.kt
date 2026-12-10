@@ -18,6 +18,7 @@ import com.nunatv.app.data.preferences.AppPreferences
 import com.nunatv.app.data.preferences.VideoResolution
 import com.nunatv.app.util.CategoryDetector
 import com.nunatv.app.util.StorageUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 class DownloadService : Service() {
@@ -99,6 +101,52 @@ class DownloadService : Service() {
         resolution: VideoResolution,
         destDir: File
     ) {
+        try {
+            processDownloadInternal(videoUrl, resolution, destDir)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Tanpa penanganan ini exception apa pun di tengah proses (mis. Room,
+            // deteksi kategori, inisialisasi Python) akan membunuh coroutine dan
+            // meninggalkan record QUEUED 0% + foreground service menggantung selamanya.
+            Log.e(TAG, "Download gagal total: ${e.message}", e)
+            try {
+                val extractedId = com.nunatv.app.ui.screens.browser.YoutubeWebViewClient.extractVideoId(
+                    YoutubeDlManager.cleanUrl(videoUrl)
+                )
+                if (!extractedId.isNullOrBlank()) {
+                    val dao = NunaDatabase.getInstance(applicationContext).videoDao()
+                    val orphan = dao.getVideoByVideoId(extractedId)
+                    if (orphan != null && (
+                        orphan.status == DownloadStatus.QUEUED ||
+                            orphan.status == DownloadStatus.DOWNLOADING
+                        )
+                    ) {
+                        cleanupPartialFiles(destDir, extractedId)
+                        dao.deleteVideoById(orphan.id)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+            showFailedNotification("Download Gagal", e.message ?: "Kesalahan tidak terduga")
+            DownloadEventBus.emitError(
+                DownloadErrorEvent(
+                    videoTitle = "Video YouTube",
+                    message = "Download gagal: ${e.message ?: "Kesalahan tidak terduga"}",
+                    isStorageFull = false
+                )
+            )
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            notificationManager.cancel(NOTIFICATION_ID)
+            stopSelf()
+        }
+    }
+
+    private suspend fun processDownloadInternal(
+        videoUrl: String,
+        resolution: VideoResolution,
+        destDir: File
+    ) {
         val targetUrl = YoutubeDlManager.cleanUrl(videoUrl)
         val extractedId = com.nunatv.app.ui.screens.browser.YoutubeWebViewClient.extractVideoId(targetUrl)
         val database = NunaDatabase.getInstance(applicationContext)
@@ -107,12 +155,23 @@ class DownloadService : Service() {
         // Cegah duplikasi unduhan jika video sudah tersimpan atau sedang diunduh
         if (!extractedId.isNullOrBlank()) {
             val existing = dao.getVideoByVideoId(extractedId)
-            val alreadyExists = existing != null && (
-                existing.status == DownloadStatus.DOWNLOADING ||
-                    existing.status == DownloadStatus.QUEUED ||
-                    (existing.status == DownloadStatus.COMPLETED && existing.localFilePath.isNotEmpty() && File(existing.localFilePath).exists())
-                )
-            if (alreadyExists) {
+            val isCompletedFile = existing != null &&
+                existing.status == DownloadStatus.COMPLETED &&
+                existing.localFilePath.isNotEmpty() && File(existing.localFilePath).exists()
+            // Record QUEUED/DOWNLOADING yang bukan milik job aktif saat ini adalah
+            // orphan dari proses yang mati di tengah unduhan. Dulu record seperti ini
+            // memblokir unduhan ulang selamanya lewat guard di bawah (kartu stuck 0%).
+            val isStaleOrphan = existing != null &&
+                (existing.status == DownloadStatus.DOWNLOADING || existing.status == DownloadStatus.QUEUED) &&
+                !(existing.id == activeRecordId && activeDownloadJob?.isActive == true)
+            if (isStaleOrphan && existing != null) {
+                Log.w(TAG, "Membersihkan record unduhan orphan $extractedId (stuck 0%), mencoba ulang.")
+                cleanupPartialFiles(destDir, extractedId)
+                dao.deleteVideoById(existing.id)
+            } else if (existing != null && (isCompletedFile ||
+                    existing.status == DownloadStatus.DOWNLOADING ||
+                    existing.status == DownloadStatus.QUEUED)
+            ) {
                 Log.d(TAG, "Video $extractedId sudah ada atau sedang diunduh, melewati duplikat.")
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -160,15 +219,27 @@ class DownloadService : Service() {
         activeRecordId = recordId
         activeVideoId = initialVideoId // akan diperbarui setelah info diambil
 
-        // 2. Ekstrak Video Info & Deteksi Kategori Otomatis lalu perbarui metadata kartu
+        // 2. Ambil metadata ringan & deteksi kategori lalu perbarui metadata kartu.
+        // Dulu fase ini menjalankan yt-dlp getInfo() penuh (startup Python + sampai
+        // 3 ekstraksi client berurutan) dan ekstraksi yang sama diulang lagi di fase
+        // download, sehingga unduhan terasa lama untuk memulai. Sekarang metadata
+        // diambil dari cache resolve pemutaran / satu request Innertube cepat; bila
+        // gagal, langsung lanjut ke unduhan dengan judul/thumbnail fallback dari id.
         updateNotification("Mengambil info video...", 0, indeterminate = true)
-        val info = YoutubeDlManager.getVideoInfo(applicationContext, targetUrl)
+        val info = try {
+            withTimeoutOrNull(15_000L) {
+                YoutubeDlManager.getFastVideoInfo(applicationContext, targetUrl)
+            }
+        } catch (_: Throwable) {
+            null
+        }
         val videoId = info?.id ?: initialVideoId
         activeVideoId = videoId // perbarui dengan id final
-        val title = info?.title ?: "YouTube Video ($videoId)"
+        val title = info?.title?.ifBlank { null } ?: "YouTube Video ($videoId)"
         val uploader = info?.uploader ?: ""
-        val thumbnailUrl = info?.thumbnail ?: "https://img.youtube.com/vi/$videoId/hqdefault.jpg"
-        val duration = info?.duration?.toLong() ?: 0L
+        val thumbnailUrl = info?.thumbnailUrl?.ifBlank { null }
+            ?: "https://img.youtube.com/vi/$videoId/hqdefault.jpg"
+        val duration = info?.durationSeconds ?: 0L
 
         val appPreferences = AppPreferences(applicationContext)
         val existingCategories = try {
@@ -181,7 +252,6 @@ class DownloadService : Service() {
             uploader = uploader,
             ytCategories = info?.categories,
             tags = info?.tags,
-            description = info?.description,
             existingCategories = existingCategories
         )
         if (detectedCategory != "Umum" && existingCategories.none { it.equals(detectedCategory, ignoreCase = true) }) {
@@ -199,7 +269,10 @@ class DownloadService : Service() {
             status = DownloadStatus.DOWNLOADING
         )
 
-        // 3. Mulai Download
+        // 3. Mulai Download — yt-dlp masih mengekstrak/memilih format di awal fase
+        // ini sebelum baris progres pertama muncul, jadi beri teks tahap yang jelas
+        // alih-alih diam di 0%.
+        updateNotification("Memilih format & memulai unduhan • $title", 0, indeterminate = true)
         val result = YoutubeDlManager.downloadVideo(
             context = applicationContext,
             videoUrl = targetUrl,
@@ -208,6 +281,7 @@ class DownloadService : Service() {
         ) { progress, etaInSeconds, _ ->
             val progressInt = progress.toInt().coerceIn(0, 100)
             val stageDesc = when {
+                progressInt <= 0 -> "Memilih format..."
                 progressInt <= 50 -> "Video ($progressInt%)"
                 progressInt <= 90 -> "Audio ($progressInt%)"
                 else -> "Menggabungkan ($progressInt%)..."

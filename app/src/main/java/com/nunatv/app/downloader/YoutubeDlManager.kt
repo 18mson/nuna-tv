@@ -48,6 +48,17 @@ data class ResolvedYoutubeVideo(
     val userAgent: String? = null
 )
 
+// Metadata ringan untuk kartu unduhan, diambil tanpa menjalankan yt-dlp.
+data class FastVideoInfo(
+    val id: String,
+    val title: String,
+    val uploader: String,
+    val thumbnailUrl: String,
+    val durationSeconds: Long,
+    val categories: List<String> = emptyList(),
+    val tags: List<String> = emptyList()
+)
+
 object YoutubeDlManager {
 
     private const val TAG = "YoutubeDlManager"
@@ -119,10 +130,22 @@ object YoutubeDlManager {
         }
     }
 
+    private const val YTDLP_UPDATE_PREFS = "youtube_dl_prefs"
+    private const val YTDLP_LAST_UPDATE_CHECK_KEY = "yt_dlp_last_update_check_ms"
+    private const val YTDLP_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+
     /**
      * Memperbarui binary yt-dlp ke versi stabil terbaru dari repository resmi.
+     * Dibatasi maksimal sekali per 24 jam: sebelumnya update binary ini berjalan
+     * setiap aplikasi dibuka dan bersaing dengan Python saat unduhan pertama dimulai.
      */
     suspend fun updateYtDlp(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val prefs = context.applicationContext.getSharedPreferences(YTDLP_UPDATE_PREFS, Context.MODE_PRIVATE)
+        val lastCheckMs = prefs.getLong(YTDLP_LAST_UPDATE_CHECK_KEY, 0L)
+        if (lastCheckMs > 0L && System.currentTimeMillis() - lastCheckMs < YTDLP_UPDATE_INTERVAL_MS) {
+            Log.d(TAG, "Cek update yt-dlp dilewati (terakhir <24 jam lalu)")
+            return@withContext true
+        }
         try {
             init(context)
             val status = YoutubeDL.getInstance().updateYoutubeDL(
@@ -130,6 +153,7 @@ object YoutubeDlManager {
                 YoutubeDL.UpdateChannel.STABLE
             )
             Log.d(TAG, "Update yt-dlp selesai dengan status: $status")
+            prefs.edit().putLong(YTDLP_LAST_UPDATE_CHECK_KEY, System.currentTimeMillis()).apply()
             true
         } catch (e: Exception) {
             Log.w(TAG, "Gagal update yt-dlp: ${e.message}")
@@ -749,6 +773,147 @@ object YoutubeDlManager {
      */
     suspend fun getPlayableStreamUrl(context: Context, videoUrl: String): String? {
         return resolvePlayableVideo(context, videoUrl)?.streamUrl
+    }
+
+    /**
+     * Mengambil metadata video secara cepat TANPA menjalankan yt-dlp (yang butuh
+     * startup Python + ekstraksi penuh dan sebelumnya membuat unduhan terasa lama
+     * untuk memulai, karena ekstraksi yang sama diulang lagi di fase download).
+     *
+     * Urutan: (1) cache hasil resolve pemutaran bila masih segar, (2) satu request
+     * Innertube `/youtubei/v1/player` per client (ANDROID lalu IOS) yang hanya
+     * membaca `videoDetails` + `microformat`, tanpa memeriksa URL stream.
+     * Mengembalikan null bila semua gagal; pemanggil boleh langsung lanjut ke
+     * unduhan dengan metadata fallback.
+     */
+    suspend fun getFastVideoInfo(context: Context, videoUrl: String): FastVideoInfo? =
+        withContext(Dispatchers.IO) {
+            try {
+                val videoId = extractVideoId(cleanUrl(videoUrl)) ?: return@withContext null
+
+                val now = System.currentTimeMillis()
+                val cached = streamCache.entries.firstOrNull { (key, _) ->
+                    key.startsWith("$videoId:")
+                }?.value
+                if (cached != null && now - cached.first < STREAM_CACHE_TTL_MS) {
+                    val resolved = cached.second
+                    return@withContext FastVideoInfo(
+                        id = resolved.videoId.ifBlank { videoId },
+                        title = resolved.title,
+                        uploader = resolved.channel,
+                        thumbnailUrl = resolved.thumbnailUrl,
+                        durationSeconds = parseDurationTextToSeconds(resolved.durationText)
+                    )
+                }
+
+                fetchFastVideoInfoSingleClient(
+                    videoId,
+                    "ANDROID",
+                    "20.10.38",
+                    "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+                )
+                    ?: fetchFastVideoInfoSingleClient(
+                        videoId,
+                        "IOS",
+                        "20.10.4",
+                        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+                    )
+            } catch (e: Throwable) {
+                Log.w(TAG, "Fast video info gagal: ${e.message}")
+                null
+            }
+        }
+
+    private fun parseDurationTextToSeconds(durationText: String): Long {
+        val parts = durationText.trim().split(":")
+        if (parts.isEmpty() || parts.any { it.toLongOrNull() == null }) return 0L
+        return parts.fold(0L) { acc, part -> acc * 60L + part.toLong() }
+    }
+
+    private fun fetchFastVideoInfoSingleClient(
+        videoId: String,
+        clientName: String,
+        clientVersion: String,
+        userAgent: String?
+    ): FastVideoInfo? {
+        // Tanpa Python/yt-dlp: satu POST Innertube, timeout kecil seperti jalur cepat pemutaran.
+        return try {
+            val payload = JSONObject().apply {
+                put("context", JSONObject().apply {
+                    put("client", JSONObject().apply {
+                        put("clientName", clientName)
+                        put("clientVersion", clientVersion)
+                        put("hl", "id")
+                        put("gl", "ID")
+                        if (clientName == "ANDROID") {
+                            put("androidSdkVersion", 34)
+                        } else if (clientName == "IOS") {
+                            put("deviceMake", "Apple")
+                            put("deviceModel", "iPhone16,2")
+                            put("osName", "iPhone")
+                            put("osVersion", "18.3.2.22D82")
+                        }
+                    })
+                })
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }
+
+            val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3000
+                readTimeout = 3000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                if (userAgent != null) setRequestProperty("User-Agent", userAgent)
+            }
+
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(payload.toString())
+                writer.flush()
+            }
+            if (conn.responseCode !in 200..299) return null
+            val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+
+            if (root.optJSONObject("playabilityStatus")?.optString("status", "") != "OK") return null
+            val details = root.optJSONObject("videoDetails") ?: return null
+
+            val thumbnails = details.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            val thumbnailUrl = if (thumbnails != null && thumbnails.length() > 0) {
+                thumbnails.optJSONObject(thumbnails.length() - 1)?.optString("url", "").orEmpty()
+            } else {
+                ""
+            }
+
+            val keywords = details.optJSONArray("keywords")
+            val tags = if (keywords != null) {
+                List(keywords.length()) { keywords.optString(it) }.filter { it.isNotBlank() }
+            } else {
+                emptyList()
+            }
+
+            val category = root.optJSONObject("microformat")
+                ?.optJSONObject("playerMicroformatRenderer")
+                ?.optString("category", "")
+                .orEmpty()
+
+            FastVideoInfo(
+                id = details.optString("videoId", videoId).ifBlank { videoId },
+                title = details.optString("title", ""),
+                uploader = details.optString("author", ""),
+                thumbnailUrl = thumbnailUrl.ifBlank {
+                    "https://img.youtube.com/vi/$videoId/hqdefault.jpg"
+                },
+                durationSeconds = details.optString("lengthSeconds", "0").toLongOrNull()
+                    ?.coerceAtLeast(0L) ?: 0L,
+                categories = if (category.isNotBlank()) listOf(category) else emptyList(),
+                tags = tags
+            )
+        } catch (e: Throwable) {
+            Log.w(TAG, "Fast video info ($clientName) gagal untuk $videoId: ${e.message}")
+            null
+        }
     }
 
     /**

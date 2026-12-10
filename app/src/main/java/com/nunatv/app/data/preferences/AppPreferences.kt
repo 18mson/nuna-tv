@@ -431,7 +431,7 @@ class AppPreferences(private val context: Context) {
 enum class ProjectorVideoMode(val label: String, val description: String, val value: Int) {
     NORMAL("Normal", "Warna asli video", 0),
     BRIGHT("Cerah", "Sedikit meningkatkan kecerahan dan kontras", 1),
-    PROJECTOR("Proyektor", "Meningkatkan kecerahan dan warna untuk ruangan terang", 2);
+    PROJECTOR("Proyektor", "Kontras kuat & hitam dipulihkan untuk ruangan terang/lampu menyala", 2);
 
     companion object {
         fun fromValue(value: Int): ProjectorVideoMode = entries.firstOrNull { it.value == value } ?: NORMAL

@@ -622,7 +622,13 @@ fun SettingsScreen(
                             contentColor = colorScheme.onPrimary
                         ),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .dpadFocusable(
+                                shape = RoundedCornerShape(14.dp),
+                                style = FocusStyle.PILL,
+                                hasOwnFocusable = true
+                            )
                     ) {
                         Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -658,7 +664,13 @@ fun SettingsScreen(
                         },
                         enabled = !isOperatingStorage,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .dpadFocusable(
+                                shape = RoundedCornerShape(14.dp),
+                                style = FocusStyle.PILL,
+                                hasOwnFocusable = true
+                            )
                     ) {
                         Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -766,7 +778,13 @@ fun SettingsScreen(
                             contentColor = colorScheme.onPrimary
                         ),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .dpadFocusable(
+                                shape = RoundedCornerShape(14.dp),
+                                style = FocusStyle.PILL,
+                                hasOwnFocusable = true
+                            )
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -819,7 +837,13 @@ fun SettingsScreen(
                         },
                         enabled = !isCheckingUpdate && !isDownloadingUpdate && updateCheckResult?.isUpdateAvailable == true,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .dpadFocusable(
+                                shape = RoundedCornerShape(14.dp),
+                                style = FocusStyle.PILL,
+                                hasOwnFocusable = true
+                            )
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -843,7 +867,13 @@ fun SettingsScreen(
                     },
                     enabled = !isCheckingUpdate && !isDownloadingUpdate,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .dpadFocusable(
+                            shape = RoundedCornerShape(14.dp),
+                            style = FocusStyle.PILL,
+                            hasOwnFocusable = true
+                        )
                 ) {
                     Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))

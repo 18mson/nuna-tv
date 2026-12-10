@@ -1379,7 +1379,7 @@ fun HomeVideoCard(
                         text = when (video.status) {
                             DownloadStatus.COMPLETED -> StorageUtils.formatDuration(video.durationSeconds)
                             DownloadStatus.DOWNLOADING -> "${video.progress}%"
-                            DownloadStatus.QUEUED -> "0%"
+                            DownloadStatus.QUEUED -> "Menyiapkan…"
                             DownloadStatus.FAILED -> "Gagal"
                         },
                         color = Color.White,

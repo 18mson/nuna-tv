@@ -45,6 +45,11 @@ class NunaTvApplication : Application() {
                 // Bersihkan sisa record gagal sebelumnya secara otomatis
                 database.videoDao().deleteAllFailed()
 
+                // Bersihkan record unduhan orphan (QUEUED/DOWNLOADING) dari proses
+                // sebelumnya yang mati di tengah jalan; tanpa ini kartu video
+                // menggantung di 0% di Beranda dan tidak bisa diunduh ulang.
+                database.videoDao().deleteStaleDownloads()
+
                 // Pulihkan video offline yang ada di folder internal maupun Download/NunaTV jika belum terdaftar di database
                 val recoveredInternal = com.nunatv.app.util.StorageUtils.scanAndImportVideos(
                     database.videoDao(),

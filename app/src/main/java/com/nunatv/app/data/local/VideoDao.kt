@@ -71,6 +71,13 @@ interface VideoDao {
     @Query("DELETE FROM downloaded_videos WHERE status = 'FAILED'")
     suspend fun deleteAllFailed()
 
+    // Record QUEUED/DOWNLOADING hanya dibuat oleh DownloadService di proses yang sama.
+    // Saat proses baru dibuat (startup aplikasi) tidak ada download yang benar-benar
+    // berjalan, jadi record seperti itu pasti sisa orphan dari proses yang mati di
+    // tengah unduhan dan akan menggantung di 0% selamanya bila tidak dibersihkan.
+    @Query("DELETE FROM downloaded_videos WHERE status IN ('QUEUED', 'DOWNLOADING')")
+    suspend fun deleteStaleDownloads()
+
     @Delete
     suspend fun deleteVideo(video: DownloadedVideoEntity)
 }

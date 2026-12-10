@@ -49,6 +49,10 @@ fun Modifier.dpadFocusable(
     focusedBorderColor: Color? = null,
     focusedBorderWidth: Dp? = null,
     focusedScale: Float? = null,
+    // True bila komponen di balik modifier ini (mis. Material Button) sudah
+    // focusable sendiri; mencegah focus node ganda yang bisa merebut fokus
+    // D-Pad dari tombol tanpa memicu kliknya.
+    hasOwnFocusable: Boolean = false,
     onClick: (() -> Unit)? = null
 ): Modifier {
     var isFocused by remember { mutableStateOf(false) }
@@ -123,7 +127,7 @@ fun Modifier.dpadFocusable(
             isFocused = focusState.isFocused
         }
         .then(
-            if (onClick == null) {
+            if (onClick == null && !hasOwnFocusable) {
                 Modifier.focusable()
             } else {
                 Modifier

@@ -2,9 +2,9 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
-## [Belum dirilis]
+## [1.3.9] - 2026-12-13
 
-Perbaikan pemutaran & unduhan YouTube yang berhenti bekerja karena perubahan server YouTube, plus pembaruan menyeluruh dependensi build.
+Perbaikan pemutaran & unduhan YouTube yang berhenti bekerja karena perubahan server YouTube, plus pembaruan menyeluruh dependensi build (`versionCode = 13`).
 
 ### Diperbaiki
 - **Client yt-dlp `ios`/`android` tidak lagi memberikan format**: Sejak perubahan YouTube 2026, `player_client=ios` kosong (hanya storyboard) dan `android` hanya menyisakan muxed 360p. Ekstraksi & unduhan yt-dlp kini mencoba client default (QuickJS/EJS) lebih dulu, baru kombinasi lama sebagai fallback; hasil berisi storyboard saja kini diperlakukan sebagai kegagalan agar rantai fallback lanjut.

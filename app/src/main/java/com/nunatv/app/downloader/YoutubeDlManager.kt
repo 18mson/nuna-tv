@@ -63,7 +63,13 @@ object YoutubeDlManager {
 
     private const val TAG = "YoutubeDlManager"
 
-    // Gunakan web & ios dengan engine QuickJS agar daftar resolusi lengkap (1080p, 720p, 480p, 360p) tersedia
+    // Urutan client yt-dlp: default (tanpa player_client) HARUS dicoba pertama.
+    // Sejak perubahan YouTube 2026, client ios tidak lagi memberikan format apa pun
+    // dan android hanya memberikan muxed itag 18 (360p), sedangkan web-first kosong.
+    // Client default (web_safari/mweb/dll + pemecah tantangan JS via QuickJS/EJS)
+    // masih memberikan daftar format adaptif lengkap — terverifikasi dengan yt-dlp
+    // 2025.11.12 (bundle) maupun terbaru, dengan QuickJS saja tanpa deno.
+    // Kombinasi lama dipertahankan hanya sebagai fallback berurutan.
     private const val YOUTUBE_FAST_STREAM_ARGS =
         "youtube:player_client=ios,web,android"
     private const val YOUTUBE_EXTRACTOR_ARGS =
@@ -139,10 +145,10 @@ object YoutubeDlManager {
      * Dibatasi maksimal sekali per 24 jam: sebelumnya update binary ini berjalan
      * setiap aplikasi dibuka dan bersaing dengan Python saat unduhan pertama dimulai.
      */
-    suspend fun updateYtDlp(context: Context): Boolean = withContext(Dispatchers.IO) {
+    suspend fun updateYtDlp(context: Context, force: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         val prefs = context.applicationContext.getSharedPreferences(YTDLP_UPDATE_PREFS, Context.MODE_PRIVATE)
         val lastCheckMs = prefs.getLong(YTDLP_LAST_UPDATE_CHECK_KEY, 0L)
-        if (lastCheckMs > 0L && System.currentTimeMillis() - lastCheckMs < YTDLP_UPDATE_INTERVAL_MS) {
+        if (!force && lastCheckMs > 0L && System.currentTimeMillis() - lastCheckMs < YTDLP_UPDATE_INTERVAL_MS) {
             Log.d(TAG, "Cek update yt-dlp dilewati (terakhir <24 jam lalu)")
             return@withContext true
         }
@@ -271,19 +277,50 @@ object YoutubeDlManager {
                         addOption("--cookies", cookiesFile.absolutePath)
                     }
                 }
-                return YoutubeDL.getInstance().getInfo(request)
+                val result = YoutubeDL.getInstance().getInfo(request)
+                // Client yang sudah tidak didukung YouTube bisa "berhasil" tetapi hanya
+                // mengembalikan storyboard (ext=mhtml) tanpa format video/audio apa pun.
+                // Perlakukan itu sebagai kegagalan agar rantai fallback lanjut ke client
+                // berikutnya, bukan berhenti pada info kosong.
+                val hasUsableFormat = result.formats.orEmpty().any { format ->
+                    !format.url.isNullOrBlank() && format.ext != "mhtml"
+                }
+                if (!hasUsableFormat) {
+                    Log.w(TAG, "yt-dlp client args='$extractorArgs' tidak memberikan format yang bisa dipakai untuk $targetUrl")
+                    return null
+                }
+                return result
             }
 
             val info = try {
-                fetchInfoWithArgs(YOUTUBE_EXTRACTOR_ARGS)
-            } catch (_: Throwable) {
-                null
-            } ?: try {
+                // Client default yt-dlp pertama: satu-satunya jalur yang masih
+                // memberikan format adaptif lengkap (lihat catatan konstanta di atas).
                 fetchInfoWithArgs(null)
             } catch (_: Throwable) {
                 null
-            } ?: fetchInfoWithArgs(YOUTUBE_FAST_STREAM_ARGS)
-                ?: return@withContext null
+            } ?: try {
+                fetchInfoWithArgs(YOUTUBE_DOWNLOAD_ARGS)
+            } catch (_: Throwable) {
+                null
+            } ?: try {
+                fetchInfoWithArgs(YOUTUBE_EXTRACTOR_ARGS)
+            } catch (_: Throwable) {
+                null
+            } ?: run {
+                // Semua client gagal: kemungkinan besar binary yt-dlp beku karena
+                // update runtime terakhir gagal/terkena throttle 24 jam. Paksa update
+                // sekarang lalu coba sekali lagi dengan client default.
+                Log.w(TAG, "Semua client yt-dlp gagal untuk $targetUrl, memaksa update binary lalu mencoba ulang")
+                if (updateYtDlp(context, force = true)) {
+                    try {
+                        fetchInfoWithArgs(null)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else {
+                    null
+                }
+            } ?: return@withContext null
 
             val formats = info.formats.orEmpty()
             val isHlsUrl: (String?) -> Boolean = { url ->
@@ -479,21 +516,20 @@ object YoutubeDlManager {
         var bestFallback: ResolvedYoutubeVideo? = null
         val fastResult = withTimeoutOrNull(4500L) {
             coroutineScope {
+                // ANDROID_VR dihapus dari kandidat: format adaptifnya kini hanya
+                // signatureCipher (tanpa url) dan satu-satunya muxed-nya selalu 403,
+                // sehingga dulu ia bisa "menang" sebagai fallback lalu gagal total di
+                // player, tanpa pernah mencapai jalur yt-dlp.
                 val clients = listOf(
                     Triple(
                         "ANDROID",
-                        "20.10.38",
-                        "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+                        "20.16.40",
+                        "com.google.android.youtube/20.16.40 (Linux; U; Android 14) gzip"
                     ),
                     Triple(
                         "IOS",
-                        "20.10.4",
-                        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-                    ),
-                    Triple(
-                        "ANDROID_VR",
-                        "1.71.26",
-                        "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                        "20.16.3",
+                        "com.google.ios.youtube/20.16.3 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
                     )
                 )
 
@@ -688,17 +724,23 @@ object YoutubeDlManager {
 
             // Stream adaptif (video+audio terpisah) pada ANDROID/IOS kadang diblokir 403 oleh YouTube tanpa PO Token;
             // uji 1 byte dengan cepat dan jatuhkan ke stream muxed (360p itag 18) bila benar-benar diblokir.
+            // Stream muxed pun kini bisa ikut 403, jadi ia wajib ikut diuji: bila semua
+            // opsi terblokir, kandidat ini dibuang (return null) agar pemanggil lanjut
+            // ke fallback yt-dlp alih-alih menyerahkan URL mati ke ExoPlayer.
             val activeAudioUrl = activeQuality.audioUrl
-            val activeStreamBlocked = activeAudioUrl != null &&
-                (!isStreamUrlAccessible(activeQuality.videoUrl, userAgent) ||
-                    !isStreamUrlAccessible(activeAudioUrl, userAgent))
+            val activeStreamBlocked = !isStreamUrlAccessible(activeQuality.videoUrl, userAgent) ||
+                (activeAudioUrl != null && !isStreamUrlAccessible(activeAudioUrl, userAgent))
             if (activeStreamBlocked) {
-                val muxedOnly = verifiedOptions.filter { it.audioUrl == null }
+                val muxedOnly = verifiedOptions.filter { option ->
+                    option.audioUrl == null &&
+                        option.videoUrl != activeQuality.videoUrl &&
+                        isStreamUrlAccessible(option.videoUrl, userAgent)
+                }
                 if (muxedOnly.isEmpty()) {
-                    Log.w(TAG, "Stream adaptif $clientName diblokir dan tidak ada opsi muxed untuk $videoId")
+                    Log.w(TAG, "Stream $clientName diblokir dan tidak ada opsi muxed yang bisa diakses untuk $videoId")
                     return null
                 }
-                Log.w(TAG, "Stream adaptif $clientName diblokir, beralih ke muxed untuk $videoId")
+                Log.w(TAG, "Stream $clientName diblokir, beralih ke muxed untuk $videoId")
                 verifiedOptions = muxedOnly
                 activeQuality = verifiedOptions.firstOrNull { it.height <= preferredHeight }
                     ?: verifiedOptions.last()
@@ -809,14 +851,14 @@ object YoutubeDlManager {
                 fetchFastVideoInfoSingleClient(
                     videoId,
                     "ANDROID",
-                    "20.10.38",
-                    "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+                    "20.16.40",
+                    "com.google.android.youtube/20.16.40 (Linux; U; Android 14) gzip"
                 )
                     ?: fetchFastVideoInfoSingleClient(
                         videoId,
                         "IOS",
-                        "20.10.4",
-                        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+                        "20.16.3",
+                        "com.google.ios.youtube/20.16.3 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
                     )
             } catch (e: Throwable) {
                 Log.w(TAG, "Fast video info gagal: ${e.message}")
@@ -943,7 +985,12 @@ object YoutubeDlManager {
             }
 
             return@withContext try {
-                // Coba android+ios dulu (tidak butuh JS runtime, bisa akses video "Made for Kids")
+                // Client default dulu: client ios/android kini tidak lagi memberikan
+                // format lengkap (lihat catatan konstanta extractor di atas).
+                fetch(null)
+            } catch (_: Throwable) {
+                null
+            } ?: try {
                 fetch(YOUTUBE_DOWNLOAD_ARGS)
             } catch (_: Throwable) {
                 null
@@ -978,7 +1025,12 @@ object YoutubeDlManager {
                 return YoutubeDL.getInstance().getInfo(request)
             }
             return@withContext try {
-                // Coba android+ios dulu (tidak butuh JS runtime, bisa akses video "Made for Kids")
+                // Client default dulu: client ios/android kini tidak lagi memberikan
+                // format lengkap (lihat catatan konstanta extractor di atas).
+                fetch(null)
+            } catch (_: Throwable) {
+                null
+            } ?: try {
                 fetch(YOUTUBE_DOWNLOAD_ARGS)
             } catch (_: Throwable) {
                 null
@@ -1001,6 +1053,7 @@ object YoutubeDlManager {
         videoUrl: String,
         formatSpec: String,
         destDirectory: File = StorageUtils.getDefaultDownloadDir(context),
+        allowUpdateRetry: Boolean = true,
         onProgress: (progress: Float, etaInSeconds: Long, line: String) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
@@ -1015,11 +1068,13 @@ object YoutubeDlManager {
             // Template nama file unik berdasarkan judul dan id
             val outputTemplate = "${destDirectory.absolutePath}/%(title).80s-[%(id)s].%(ext)s"
 
-            // Opsi client yang dicoba bertahap jika salah satu dibatasi oleh YouTube
+            // Opsi client yang dicoba bertahap jika salah satu dibatasi oleh YouTube.
+            // Client default (null) pertama: kombinasi ios/android kini hanya
+            // menyisakan muxed 360p atau storyboard, sehingga unduhan HD mustahil.
             val extractorCandidates: List<String?> = listOf(
+                null,
                 YOUTUBE_DOWNLOAD_ARGS,
-                "youtube:player_client=ios,web",
-                null
+                "youtube:player_client=ios,web"
             )
 
             var targetFile: File? = null
@@ -1118,6 +1173,19 @@ object YoutubeDlManager {
 
             if (targetFile != null && targetFile.exists()) {
                 Result.success(targetFile)
+            } else if (allowUpdateRetry && updateYtDlp(context, force = true)) {
+                // Semua kandidat client gagal — paling sering karena binary yt-dlp
+                // beku (update runtime gagal dan throttle 24 jam menahannya). Paksa
+                // update sekarang lalu ulangi unduhan sekali dari awal.
+                Log.w(TAG, "Download gagal di semua client, memaksa update yt-dlp lalu mencoba ulang")
+                return@withContext downloadVideo(
+                    context = context,
+                    videoUrl = videoUrl,
+                    formatSpec = formatSpec,
+                    destDirectory = destDirectory,
+                    onProgress = onProgress,
+                    allowUpdateRetry = false
+                )
             } else {
                 val finalErr = lastException ?: Exception("File hasil unduhan tidak ditemukan di ${destDirectory.absolutePath}")
                 Result.failure(finalErr)

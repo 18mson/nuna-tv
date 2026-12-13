@@ -2,6 +2,18 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [Belum dirilis]
+
+Perbaikan pemutaran & unduhan YouTube yang berhenti bekerja karena perubahan server YouTube, plus pembaruan menyeluruh dependensi build.
+
+### Diperbaiki
+- **Client yt-dlp `ios`/`android` tidak lagi memberikan format**: Sejak perubahan YouTube 2026, `player_client=ios` kosong (hanya storyboard) dan `android` hanya menyisakan muxed 360p. Ekstraksi & unduhan yt-dlp kini mencoba client default (QuickJS/EJS) lebih dulu, baru kombinasi lama sebagai fallback; hasil berisi storyboard saja kini diperlakukan sebagai kegagalan agar rantai fallback lanjut.
+- **Jalur cepat Innertube menyerahkan URL mati**: Client `ANDROID_VR` (adaptif hanya `signatureCipher`, muxed selalu 403) dihapus dari kandidat, versi client ANDROID/iOS diperbarui, dan stream muxed kini ikut diuji 1-byte — bila semua opsi terblokir, kandidat dibuang dan pemutaran lanjut ke fallback yt-dlp alih-alih gagal total di player.
+- **Update binary yt-dlp yang beku**: Bila semua client ekstraksi/unduhan gagal, aplikasi kini memaksa update binary yt-dlp (melewati throttle 24 jam) lalu mencoba sekali lagi.
+
+### Diubah
+- **Dependensi diperbarui ke versi stabil terbaru**: AGP `9.5.3` (built-in Kotlin, plugin `kotlin-android` dihapus), Kotlin `2.3.21`, KSP `2.3.15`, Compose BOM `2026.12.00`, Media3 `1.11.1`, Room `2.8.5`, Navigation `2.10.2`, WorkManager `2.12.0`, DataStore `1.3.0`, Core-ktx `1.19.1`, Lifecycle `2.11.1`, Activity Compose `1.13.0`, Coroutines `1.11.0`, Media Compat `1.8.0`, TV Material `1.1.0`. compileSdk naik ke `37` (minor `1`) untuk memenuhi syarat library terbaru; minSdk/targetSdk tidak berubah.
+
 ## [1.3.8] - 2026-12-10
 
 Perbaikan download yang stuck/lama memulai, filter Proyektor untuk ruangan terang, dan konsistensi fokus tombol Pengaturan di TV/proyektor (`versionCode = 12`).

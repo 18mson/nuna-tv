@@ -3,7 +3,8 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
+    // AGP 9 sudah menyediakan dukungan Kotlin bawaan (built-in Kotlin);
+    // plugin org.jetbrains.kotlin.android tidak lagi boleh diterapkan.
     alias(libs.plugins.kotlin.ksp)
     alias(libs.plugins.kotlin.compose)
 }
@@ -25,7 +26,8 @@ val hasReleaseKeystore = keystorePropertiesFile.exists() &&
 
 android {
     namespace = "com.nunatv.app"
-    compileSdk = 35
+    compileSdk = 37
+    compileSdkMinor = 1
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
@@ -36,7 +38,6 @@ android {
         versionName = "1.3.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        resourceConfigurations += listOf("en", "in", "id")
     }
 
     // Pisahkan APK per arsitektur CPU agar ukuran jauh lebih kecil:
@@ -86,28 +87,13 @@ android {
         }
     }
 
-    applicationVariants.all {
-        val buildTypeName = buildType.name
-        val verName = versionName ?: "1.0.0"
-        outputs.all {
-            val outputImpl = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            val abi = outputImpl.filters.find { it.filterType == "ABI" }?.identifier
-            val abiPart = if (!abi.isNullOrBlank()) "-$abi" else ""
-            outputImpl.outputFileName = if (buildTypeName == "release") {
-                "nuna-tv-v$verName$abiPart.apk"
-            } else {
-                "nuna-tv-v$verName$abiPart-$buildTypeName.apk"
-            }
-        }
-    }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    androidResources {
+        localeFilters += listOf("en", "in", "id")
     }
 
     buildFeatures {
@@ -125,6 +111,29 @@ android {
             // file .so tidak diekstrak ke direktori tersebut sehingga inisialisasi
             // yt-dlp (jalur fallback pemutaran & download) gagal total.
             useLegacyPackaging = true
+        }
+    }
+}
+
+// Penamaan output APK (pengganti applicationVariants yang dihapus di AGP 9):
+// nama file default AGP untuk split ABI sudah memuat ABI-nya, jadi ABI diambil
+// dari nama default tersebut lalu disusun ulang ke format rilis yang lama.
+val appVersionName = android.defaultConfig.versionName ?: "1.0.0"
+androidComponents {
+    onVariants { variant ->
+        val buildTypeName = variant.buildType
+        val verName = appVersionName
+        variant.outputs.forEach { output ->
+            val defaultName = output.outputFileName.get()
+            val abi = listOf("arm64-v8a", "armeabi-v7a").firstOrNull { defaultName.contains(it) }
+            val abiPart = if (abi != null) "-$abi" else ""
+            output.outputFileName.set(
+                if (buildTypeName == "release") {
+                    "nuna-tv-v$verName$abiPart.apk"
+                } else {
+                    "nuna-tv-v$verName$abiPart-$buildTypeName.apk"
+                }
+            )
         }
     }
 }

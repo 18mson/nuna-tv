@@ -64,15 +64,16 @@ Catatan ukuran: APK v1.3.8 saat ini ~55 MB (`arm64-v8a`) / ~49 MB (`armeabi-v7a`
 
 ## Teknologi yang Digunakan
 
-- Bahasa & UI: Kotlin `2.0.21`, Jetpack Compose BOM `2024.10.01`, Material 3 Expressive, Compose for TV `1.0.0`, minSdk `24`, targetSdk `35`
-- Pemutar media: AndroidX Media3 ExoPlayer, HLS, DASH & UI `1.5.0`, serta AndroidX Media Compat `1.7.0`
-- Penyimpanan & preferensi: Room `2.6.1` (KSP) dan DataStore Preferences `1.1.1`
-- Ekstraktor & pengunduh video: `youtubedl-android` & FFmpeg `0.18.1`
+- Bahasa & UI: Kotlin `2.3.21` (built-in Kotlin AGP 9), Jetpack Compose BOM `2026.12.00`, Material 3 Expressive, Compose for TV `1.1.0`/`1.0.0`, minSdk `24`, targetSdk `35`, compileSdk `37` (minor `1`)
+- Pemutar media: AndroidX Media3 ExoPlayer, HLS, DASH & UI `1.11.1`, serta AndroidX Media Compat `1.8.0`
+- Penyimpanan & preferensi: Room `2.8.5` (KSP) dan DataStore Preferences `1.3.0`
+- Ekstraktor & pengunduh video: `youtubedl-android` & FFmpeg `0.18.1` (terbaru yang tersedia; binary yt-dlp di dalamnya diperbarui otomatis saat runtime)
 - Pemuatan gambar: Coil Compose `2.7.0`
+- Build: AGP `9.5.3`, Gradle `9.6.0`
 
 ## Cara Build dari Kode Sumber
 
-1. Pastikan Android SDK 35 dan JDK 17+ tersedia. Bila Java sistem tidak terpasang (misalnya macOS tanpa Java Runtime), arahkan `JAVA_HOME` ke OpenJDK 17 yang tersedia, contoh Homebrew:
+1. Pastikan Android SDK platform `37.1` dan JDK 17+ tersedia (library Compose terbaru mewajibkan compileSdk 37.1; AGP 9 memakai built-in Kotlin sehingga plugin `org.jetbrains.kotlin.android` tidak lagi diterapkan). Bila Java sistem tidak terpasang (misalnya macOS tanpa Java Runtime), arahkan `JAVA_HOME` ke OpenJDK 17 yang tersedia, contoh Homebrew:
    ```bash
    export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
    ```
@@ -84,7 +85,7 @@ Catatan ukuran: APK v1.3.8 saat ini ~55 MB (`arm64-v8a`) / ~49 MB (`armeabi-v7a`
 ./gradlew assembleRelease
 ```
 
-Catatan: jangan menambahkan `-x lintVitalRelease` — task tersebut tidak tersedia pada kombinasi Gradle wrapper 9.6.0 / AGP 8.7.2 saat ini dan build akan gagal sebelum kompilasi. Peringatan deprecation terkait kompatibilitas Gradle 10 dari AGP dapat diabaikan untuk build rilis ini.
+Catatan: jangan menambahkan `-x lintVitalRelease` — task tersebut tidak tersedia pada kombinasi Gradle wrapper 9.6.0 / AGP 9.5.3 saat ini dan build akan gagal sebelum kompilasi. Peringatan deprecation (mis. `MediaSessionCompat`, Slider/TextField Compose lama) dapat diabaikan untuk build rilis ini.
 
 Hasil build akan dibuat terpisah di `app/build/outputs/apk/release/` untuk `arm64-v8a` dan `armeabi-v7a`.
 

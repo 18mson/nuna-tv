@@ -1,20 +1,20 @@
 {
-  "versionCode": 13,
-  "versionName": "1.3.9",
-  "title": "Nuna TV 1.3.9",
-  "notes": "- Perbaikan pemutaran & unduhan YouTube yang berhenti bekerja (client yt-dlp ios/android kini kosong; beralih ke client default + QuickJS dengan fallback otomatis)\n- Jalur cepat Innertube diperbarui; stream yang terblokir (403) kini otomatis beralih ke fallback yt-dlp, binary yt-dlp diperbarui paksa bila semua client gagal\n- Semua dependensi diperbarui ke versi stabil terbaru (AGP 9.5.3, Kotlin 2.3.21, Media3 1.11.1, Compose BOM 2026.12.00, Room 2.8.5)",
+  "versionCode": 14,
+  "versionName": "1.3.10",
+  "title": "Nuna TV 1.3.10",
+  "notes": "- Perbaikan video yang error di tengah pemutaran (stream googlevideo kini dimuat per-chunk dengan Range terbatas; retry otomatis mengambil URL baru dan melanjutkan dari posisi terakhir) dan tombol Coba Lagi yang kini bisa dikonfirmasi dengan OK di remote TV\n- Pagination scroll hasil pencarian di TV dan mobile: halaman berikutnya dimuat otomatis saat scroll ke bawah (pencarian, kategori, Live, Shorts)\n- Kartu aktif kini inversi warna tema (bg putih/teks hitam di tema gelap), ditambah tanggal posting video dan tinggi row yang konsisten saat berpindah fokus\n- Player portrait: pill Pengaturan dihapus (pengaturan kini lewat tombol kualitas di bawah player) dan seekbar lebih rapat; Menyiapkan video kini menampilkan tahap prosesnya dan tidak lagi lama di jaringan lambat",
   "publishedAt": "",
   "mandatory": false,
   "assets": {
     "arm64-v8a": {
-      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.9/nuna-tv-v1.3.9-arm64-v8a.apk",
-      "sha256": "e45018024305bfe39b5fb505cbcbbb8a4b8aa44a77d7d43405922b68272adacb",
-      "sizeBytes": 57890269
+      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.10/nuna-tv-v1.3.10-arm64-v8a.apk",
+      "sha256": "e4f7836be71ea0413bf7527afd231602dd11cfcee19318e910f41456fc8e572e",
+      "sizeBytes": 57898325
     },
     "armeabi-v7a": {
-      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.9/nuna-tv-v1.3.9-armeabi-v7a.apk",
-      "sha256": "d885480603e822d65805d47f39f11756731c3a2d2ded97ebe9272483f7b1ebd1",
-      "sizeBytes": 51235485
+      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.10/nuna-tv-v1.3.10-armeabi-v7a.apk",
+      "sha256": "f152a2033de53e99e206f45c86f0fbf5518aa76b9e72b5e1042f52fa83f6d592",
+      "sizeBytes": 51243541
     }
   }
 }

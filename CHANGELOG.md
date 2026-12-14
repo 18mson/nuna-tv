@@ -2,6 +2,24 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.3.10] - 2026-12-14
+
+Perbaikan pemutaran stream yang error di tengah video, pagination scroll hasil pencarian, kartu aktif inversi warna dengan tanggal posting, serta penyesuaian player portrait (`versionCode = 14`).
+
+### Ditambahkan
+- **Pagination scroll hasil pencarian**: Halaman berikutnya dimuat otomatis saat scroll/fokus mendekati akhir daftar (grid TV/Shorts dan list mobile) berbasis continuation token Innertube, dengan footer “Memuat video lain…”. Berlaku untuk hasil pencarian, chip kategori, tab Live, dan tab Shorts; hasil digabung dengan dedup per `videoId` dan halaman basi dari query lama dibuang.
+- **Tanggal posting video**: Kartu pencarian menampilkan waktu posting relatif dari YouTube (mis. “3 hari yang lalu”); kartu video terunduh menampilkan tanggal unduh. Tanggal ikut tersimpan di riwayat tontonan.
+- **Teks tahap saat menyiapkan video**: Layar loading kini menampilkan tahap prosesnya (“Menghubungi YouTube (jalur cepat)…”, “Jalur cepat gagal, memakai yt-dlp…”) dan durasi resolve tiap jalur dicatat di logcat.
+
+### Diubah
+- **Kartu aktif inversi warna**: Kartu video yang terpilih memakai inversi warna tema (tema gelap: bg putih/teks hitam; tema terang: bg hitam/teks putih) di kartu YouTube TV, Home, dan Downloads. Scale dan shadow kartu dihapus, tinggi blok info dikunci (judul selalu 2 baris, baris meta dan tanggal selalu dirender, ruang progress bar dicadangkan) agar tinggi row konsisten saat fokus berpindah.
+- **Player portrait**: Pill “Pengaturan” di bar atas player dihapus khusus split view portrait (pengaturan kini lewat tombol kualitas di bawah player); slider seekbar dipadatkan dan tombol tengah diperkecil agar responsif di area player yang pendek. Tampilan TV tidak berubah.
+
+### Diperbaiki
+- **Video error di tengah pemutaran**: Header `Range` default 1 MB dihapus. Stream progresif googlevideo kini dimuat per chunk 1 MB dengan range terbatas (`BoundedRangeHttpDataSource`) karena server menolak request tanpa Range maupun range terbuka (HTTP 403) — sebelumnya request lanjutan ExoPlayer memakai range terbuka sehingga pemutaran selalu gagal setelah chunk pertama habis. Recovery error kini bisa mencoba ulang setelah jeda 2 menit dan melanjutkan dari posisi terakhir; log error mencatat kode HTTP dan posisi.
+- **“Coba Lagi” tidak bisa dikonfirmasi di TV**: `onPreviewKeyEvent` player tidak lagi menelan DPAD_CENTER saat loading/error (sebelumnya ditelan sebagai toggle play/pause sebelum tombol sempat menerima), dan fokus D-Pad otomatis berpindah ke tombol “Coba Lagi” saat error muncul.
+- **“Menyiapkan video…” terlalu lama**: Probe URL video dan audio pada jalur cepat Innertube kini paralel, budget jalur cepat diperpanjang 4,5→6 detik, timeout probe dipadatkan, dan resolve yt-dlp kedua untuk opsi kualitas ditunda 5 detik agar tidak merebut CPU TV dari buffering awal.
+
 ## [1.3.9] - 2026-12-13
 
 Perbaikan pemutaran & unduhan YouTube yang berhenti bekerja karena perubahan server YouTube, plus pembaruan menyeluruh dependensi build (`versionCode = 13`).

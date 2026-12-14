@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.3.11] - 2026-12-14
+
+Perbaikan pemutaran video unduhan dari folder publik di Android TV, thumbnail hasil impor, dan klik putar yang membuat aplikasi keluar (`versionCode = 15`). Terverifikasi di emulator Android TV: video dari folder publik ter-import, thumbnail tampil, dan terputar tanpa crash.
+
+### Diperbaiki
+- **Video folder publik tidak terbaca**: Manifest kini mendeklarasikan `READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`) di samping `READ_MEDIA_VIDEO`, dan aplikasi meminta izin storage saat dibuka. Sebelumnya video hasil export di `Download/NunaTV` tidak bisa dipindai/diputar sama sekali di Android ≤12 (izin tidak dideklarasikan) dan Android 13+ (izin tidak pernah diminta).
+- **Thumbnail hasil impor kosong**: Video yang diimpor dari pemindaian folder tanpa ID YouTube asli kini dibuatkan thumbnail dari frame video itu sendiri (tersimpan sebagai JPG lokal), bukan URL `img.youtube.com` palsu dari hash nama file yang selalu 404.
+- **Klik video unduhan membuat aplikasi keluar**: Penyiapan player lokal dan preload thumbnail notifikasi kini dibungkus penanganan error — kegagalan saat memutar video unduhan menjadi layar error player “Ketuk Coba Lagi”, bukan crash yang menutup aplikasi.
+
 ## [1.3.10] - 2026-12-14
 
 Perbaikan pemutaran stream yang error di tengah video, pagination scroll hasil pencarian, kartu aktif inversi warna dengan tanggal posting, serta penyesuaian player portrait (`versionCode = 14`).

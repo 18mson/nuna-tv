@@ -87,6 +87,7 @@ import java.io.File
 class MainActivity : ComponentActivity() {
 
     companion object {
+        private const val REQUEST_CODE_STORAGE_PERMISSION = 4301
         private const val ACTION_PIP_CONTROL = "com.nunatv.app.action.PIP_CONTROL"
         private const val EXTRA_PIP_COMMAND = "pip_command"
         private const val PIP_CMD_PREV = "prev"
@@ -123,6 +124,18 @@ class MainActivity : ComponentActivity() {
             ) {
                 requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+
+        // Minta izin baca penyimpanan agar video di folder publik Download/NunaTV
+        // (hasil export/pindahan) bisa dipindai dan diputar. Tanpa izin ini,
+        // file publik tidak terbaca sama sekali di Android 11+.
+        val storagePermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_VIDEO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (ContextCompat.checkSelfPermission(this, storagePermission) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(storagePermission), REQUEST_CODE_STORAGE_PERMISSION)
         }
 
         // Mencegah layar TV/Proyektor mati atau blank saat aplikasi Nuna TV terbuka

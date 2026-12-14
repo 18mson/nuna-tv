@@ -16,6 +16,9 @@
 
     <!-- Storage permissions (Scoped storage default Android 10+) -->
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
 
     <!-- Kebutuhan Hybrid: Dukung TV & Mobile -->
     <!-- Wajib diset required="false" agar bisa jalan di HP dan TV -->

@@ -646,8 +646,8 @@ fun SettingsScreen(
                             coroutineScope.launch {
                                 try {
                                     val dao = database.videoDao()
-                                    val countPublic = StorageUtils.scanAndImportVideos(dao, StorageUtils.getPublicDownloadDir())
-                                    val countInternal = StorageUtils.scanAndImportVideos(dao, StorageUtils.getDefaultDownloadDir(context))
+                                    val countPublic = StorageUtils.scanAndImportVideos(context, dao, StorageUtils.getPublicDownloadDir())
+                                    val countInternal = StorageUtils.scanAndImportVideos(context, dao, StorageUtils.getDefaultDownloadDir(context))
                                     val count = countPublic + countInternal
                                     Toast.makeText(
                                         context,

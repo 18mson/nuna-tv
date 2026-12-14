@@ -509,12 +509,27 @@ object MediaPlaybackManager {
             return
         }
 
-        player.setMediaItem(MediaItem.fromUri(Uri.fromFile(localFile)))
-        if (resumeMs > 0L) {
-            player.seekTo(resumeMs)
+        try {
+            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(localFile)))
+            if (resumeMs > 0L) {
+                player.seekTo(resumeMs)
+            }
+            player.prepare()
+            player.playWhenReady = true
+        } catch (t: Throwable) {
+            // Kegagalan memutar file lokal harus menjadi layar error player,
+            // bukan membuat aplikasi keluar saat kartu video diklik.
+            Log.e(TAG, "Gagal menyiapkan video lokal ${localFile.path}: ${t.message}", t)
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isLoadingStream = false,
+                    streamLoadStage = null,
+                    streamLoadError = "Gagal memutar video (${t.javaClass.simpleName}). Ketuk Coba Lagi."
+                )
+            }
+            return
         }
-        player.prepare()
-        player.playWhenReady = true
         syncBackgroundService(appCtx)
         preloadNotificationBitmap(appCtx, video.thumbnailUrl)
     }
@@ -1037,11 +1052,15 @@ object MediaPlaybackManager {
 
     private fun preloadNotificationBitmap(context: Context, url: String) {
         if (url.isBlank()) return
-        val req = ImageRequest.Builder(context)
-            .data(url)
-            .allowHardware(false)
-            .build()
-        context.imageLoader.enqueue(req)
+        try {
+            val req = ImageRequest.Builder(context)
+                .data(url)
+                .allowHardware(false)
+                .build()
+            context.imageLoader.enqueue(req)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Preload thumbnail notifikasi gagal (diabaikan): ${t.message}")
+        }
     }
 
     private fun recordYoutubeWatchedAsync(context: Context, item: YoutubeSearchItem) {

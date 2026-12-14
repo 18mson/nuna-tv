@@ -52,10 +52,12 @@ class NunaTvApplication : Application() {
 
                 // Pulihkan video offline yang ada di folder internal maupun Download/NunaTV jika belum terdaftar di database
                 val recoveredInternal = com.nunatv.app.util.StorageUtils.scanAndImportVideos(
+                    applicationContext,
                     database.videoDao(),
                     com.nunatv.app.util.StorageUtils.getDefaultDownloadDir(applicationContext)
                 )
                 val recoveredPublic = com.nunatv.app.util.StorageUtils.scanAndImportVideos(
+                    applicationContext,
                     database.videoDao(),
                     com.nunatv.app.util.StorageUtils.getPublicDownloadDir()
                 )

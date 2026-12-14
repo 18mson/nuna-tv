@@ -95,6 +95,7 @@ object StorageUtils {
      * Memindai folder video (Download/NunaTV atau folder internal app) dan mengimpor video yang belum ada di database.
      */
     suspend fun scanAndImportVideos(
+        context: Context,
         dao: VideoDao,
         targetDir: File = getPublicDownloadDir()
     ): Int {
@@ -126,21 +127,56 @@ object StorageUtils {
                         } else {
                             CategoryDetector.detectCategory(title = cleanTitle)
                         }
-                        val durationSec = try {
+                        var durationSec = 0L
+                        var generatedThumbUrl = ""
+                        try {
                             val retriever = android.media.MediaMetadataRetriever()
-                            retriever.setDataSource(file.absolutePath)
-                            val durMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                            retriever.release()
-                            durMs / 1000L
+                            try {
+                                retriever.setDataSource(file.absolutePath)
+                                val durMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                durationSec = durMs / 1000L
+                                // Video impor tanpa ID YouTube asli tidak punya thumbnail
+                                // online; buat dari frame video itu sendiri agar kartu
+                                // tidak tampil kosong. ID asli tetap memakai img.youtube.
+                                if (!isAudio && extractedId.startsWith("local_")) {
+                                    val frame = retriever.getFrameAtTime(
+                                        1_000_000L,
+                                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                    )
+                                    if (frame != null) {
+                                        val scaled = if (frame.width > 480) {
+                                            val scaledHeight = (frame.height * 480f / frame.width)
+                                                .toInt().coerceAtLeast(1)
+                                            android.graphics.Bitmap.createScaledBitmap(frame, 480, scaledHeight, true)
+                                        } else {
+                                            frame
+                                        }
+                                        val thumbDir = File(context.cacheDir, "imported_thumbs").apply { mkdirs() }
+                                        val thumbFile = File(thumbDir, "$extractedId.jpg")
+                                        thumbFile.outputStream().use { out ->
+                                            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+                                        }
+                                        if (scaled !== frame) scaled.recycle()
+                                        frame.recycle()
+                                        if (thumbFile.exists() && thumbFile.length() > 0) {
+                                            generatedThumbUrl = android.net.Uri.fromFile(thumbFile).toString()
+                                        }
+                                    }
+                                }
+                            } finally {
+                                retriever.release()
+                            }
                         } catch (_: Exception) {
-                            0L
+                            durationSec = 0L
                         }
                         val entity = DownloadedVideoEntity(
                             videoId = extractedId,
                             originalUrl = "https://youtube.com/watch?v=$extractedId",
                             title = cleanTitle,
                             author = "Offline Video",
-                            thumbnailUrl = "https://img.youtube.com/vi/$extractedId/hqdefault.jpg",
+                            thumbnailUrl = generatedThumbUrl.ifBlank {
+                                "https://img.youtube.com/vi/$extractedId/hqdefault.jpg"
+                            },
                             localFilePath = file.absolutePath,
                             fileSize = file.length(),
                             durationSeconds = durationSec,

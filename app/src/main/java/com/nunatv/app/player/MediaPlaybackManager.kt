@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -14,8 +15,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
@@ -58,6 +63,7 @@ data class MediaPlaybackState(
     val isLiveStream: Boolean = false,
     val isShortStream: Boolean = false,
     val isLoadingStream: Boolean = false,
+    val streamLoadStage: String? = null,
     val isBuffering: Boolean = false,
     val streamLoadError: String? = null,
     val isPlaying: Boolean = false,
@@ -100,19 +106,21 @@ object MediaPlaybackManager {
     private var lastRetryAction: (() -> Unit)? = null
     private var activeStreamUserAgent: String? = null
     private var ytDlpRecoveryAttemptedVideoId: String? = null
+    private var ytDlpRecoveryLastAttemptAtMs: Long = 0L
 
     private val _state = MutableStateFlow(MediaPlaybackState())
     val state: StateFlow<MediaPlaybackState> = _state.asStateFlow()
 
-    // URL googlevideo hasil ekstraksi Innertube menolak request tanpa Range atau dengan
-    // range terbuka. Gunakan rentang awal terbatas; saat seek, ExoPlayer menimpanya dengan
-    // rentang posisi yang diminta.
-    private val streamDefaultRequestProperties = mapOf("Range" to "bytes=0-1048575")
-
+    // URL googlevideo hasil ekstraksi Innertube (client ANDROID/IOS) menolak request
+    // tanpa Range maupun range terbuka ("bytes=N-") dengan HTTP 403; hanya range
+    // terbatas yang diterima. Karena itu request stream TIDAK boleh mengandalkan
+    // header Range default di DefaultHttpDataSource: Media3 menimpa header default
+    // dengan range terbuka buatannya pada open berikutnya, dan respons awal yang
+    // selalu dipotong 1MB membuat loader gagal di tengah pemutaran. Pengbatasan
+    // range sekarang dilakukan per-open oleh BoundedRangeHttpDataSource.
     private val httpDataSourceFactory by lazy {
         DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(streamDefaultRequestProperties)
             .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
     }
 
@@ -216,6 +224,7 @@ object MediaPlaybackManager {
                             bufferedPositionMs = safeBuffered,
                             isBuffering = false,
                             isLoadingStream = false,
+                            streamLoadStage = null,
                             isLiveStream = it.isLiveStream || player.isCurrentMediaItemLive,
                             streamLoadError = null
                         )
@@ -245,7 +254,10 @@ object MediaPlaybackManager {
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "ExoPlayer error: ${error.message}", error)
                 val snap = _state.value
-                Log.e(TAG, "Stream gagal: HTTP error code=${error.errorCodeName}, kualitas=${snap.activeStreamQuality?.label}, adaptive=${snap.activeAudioStreamUrl != null}")
+                val httpCode = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()?.responseCode
+                Log.e(TAG, "Stream gagal: code=${error.errorCodeName}, http=$httpCode, cause=${error.cause?.javaClass?.simpleName}: ${error.cause?.message}, kualitas=${snap.activeStreamQuality?.label}, adaptive=${snap.activeAudioStreamUrl != null}, posisi=${exoPlayer?.currentPosition ?: 0L}/${snap.durationMs}ms")
                 // URL googlevideo bisa kedaluwarsa/ditolak; buang cache agar Coba Lagi
                 // tidak mengulang URL yang sama.
                 snap.currentVideo?.originalUrl?.takeIf { it.isNotBlank() }?.let { failedUrl ->
@@ -261,8 +273,12 @@ object MediaPlaybackManager {
                 if (muxedFallback != null) {
                     Log.w(TAG, "Stream adaptif gagal, otomatis beralih ke muxed ${muxedFallback.label}")
                     val resumePos = exoPlayer?.currentPosition?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
-                    _state.update {
-                        it.copy(
+                    _state.update { current ->
+                        current.copy(
+                            currentVideo = current.currentVideo?.copy(
+                                localFilePath = muxedFallback.videoUrl,
+                                resolution = muxedFallback.label
+                            ) ?: current.currentVideo,
                             activeStreamQuality = muxedFallback,
                             activeAudioStreamUrl = null,
                             isLoadingStream = false,
@@ -274,14 +290,27 @@ object MediaPlaybackManager {
                     return
                 }
                 val failedVideo = snap.currentVideo
+                // Recovery hanya sekali per video, kecuali sudah lewat jeda 2 menit:
+                // URL googlevideo yang mati di tengah film panjang (kuota/token
+                // kedaluwarsa) harus bisa di-resolve ulang dan diputar dari posisi
+                // terakhir, tanpa loop resolve terus-menerus saat error beruntun.
+                val recoveryCoolingDown = failedVideo != null &&
+                    ytDlpRecoveryAttemptedVideoId == failedVideo.videoId &&
+                    SystemClock.elapsedRealtime() - ytDlpRecoveryLastAttemptAtMs < 120_000L
                 if (snap.isRemoteStream &&
                     failedVideo != null &&
-                    ytDlpRecoveryAttemptedVideoId != failedVideo.videoId
+                    !recoveryCoolingDown
                 ) {
                     ytDlpRecoveryAttemptedVideoId = failedVideo.videoId
+                    ytDlpRecoveryLastAttemptAtMs = SystemClock.elapsedRealtime()
                     val resumePos = exoPlayer?.currentPosition?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                     _state.update {
-                        it.copy(isLoadingStream = true, isBuffering = false, streamLoadError = null)
+                        it.copy(
+                            isLoadingStream = true,
+                            streamLoadStage = "Memuat ulang stream…",
+                            isBuffering = false,
+                            streamLoadError = null
+                        )
                     }
                     resolveJob?.cancel()
                     resolveJob = managerScope.launch {
@@ -295,6 +324,7 @@ object MediaPlaybackManager {
                             _state.update {
                                 it.copy(
                                     isLoadingStream = false,
+                                    streamLoadStage = null,
                                     streamLoadError = "Gagal memutar stream. Ketuk Coba Lagi untuk mencoba ulang."
                                 )
                             }
@@ -313,6 +343,7 @@ object MediaPlaybackManager {
                                 streamQualityOptions = recovered.qualityOptions,
                                 isLiveStream = recovered.isLive,
                                 isLoadingStream = false,
+                                streamLoadStage = null,
                                 streamLoadError = null
                             )
                         }
@@ -329,7 +360,10 @@ object MediaPlaybackManager {
                     it.copy(
                         isPlaying = false,
                         isLoadingStream = false,
-                        streamLoadError = "Pemutaran terganggu (${error.errorCodeName}). Ketuk Coba Lagi."
+                        streamLoadStage = null,
+                        streamLoadError = "Pemutaran terganggu (${error.errorCodeName}" +
+                            (httpCode?.let { code -> ", HTTP $code" } ?: "") +
+                            "). Ketuk Coba Lagi."
                     )
                 }
             }
@@ -448,6 +482,7 @@ object MediaPlaybackManager {
                 isLiveStream = false,
                 isShortStream = false,
                 isLoadingStream = false,
+                streamLoadStage = null,
                 isBuffering = false,
                 streamLoadError = null,
                 activeAudioStreamUrl = null,
@@ -467,6 +502,7 @@ object MediaPlaybackManager {
                 it.copy(
                     isPlaying = false,
                     isLoadingStream = false,
+                    streamLoadStage = null,
                     streamLoadError = "File video tidak ditemukan di penyimpanan."
                 )
             }
@@ -535,6 +571,7 @@ object MediaPlaybackManager {
                 isLiveStream = item.durationText.equals("LIVE", ignoreCase = true),
                 isShortStream = item.isShort,
                 isLoadingStream = true,
+                streamLoadStage = "Menghubungi YouTube…",
                 isBuffering = false,
                 streamLoadError = null,
                 isPlaying = false,
@@ -590,7 +627,16 @@ object MediaPlaybackManager {
             val resolved = YoutubeDlManager.resolvePlayableVideo(
                 context = appCtx,
                 videoUrl = item.watchUrl,
-                preferredHeight = preferredHeightForResolve
+                preferredHeight = preferredHeightForResolve,
+                onStage = { stage ->
+                    _state.update { cur ->
+                        if (cur.currentVideo?.videoId == item.videoId) {
+                            cur.copy(streamLoadStage = stage)
+                        } else {
+                            cur
+                        }
+                    }
+                }
             )
             if (_state.value.currentVideo?.videoId != item.videoId) return@launch
 
@@ -598,6 +644,7 @@ object MediaPlaybackManager {
                 _state.update {
                     it.copy(
                         isLoadingStream = false,
+                        streamLoadStage = null,
                         streamLoadError = "Gagal memuat stream video. Periksa koneksi atau coba lagi."
                     )
                 }
@@ -635,6 +682,7 @@ object MediaPlaybackManager {
                     playlist = listOf(updatedEntity) + tail,
                     isLiveStream = resolved.isLive || item.durationText.equals("LIVE", ignoreCase = true),
                     isLoadingStream = false,
+                    streamLoadStage = null,
                     streamLoadError = null,
                     activeAudioStreamUrl = resolved.audioStreamUrl,
                     activeStreamQuality = resolved.activeQuality,
@@ -655,6 +703,9 @@ object MediaPlaybackManager {
 
             if (!resolved.isLive && resolved.qualityOptions.size < 4) {
                 qualityEnrichJob = managerScope.launch {
+                    // Tunda beberapa detik: resolve yt-dlp kedua di CPU TV akan
+                    // merebut sumber daya dari buffering awal pemutaran.
+                    delay(5_000L)
                     val full = YoutubeDlManager.resolveViaYtDlpOnly(
                         context = appCtx,
                         videoUrl = item.watchUrl,
@@ -750,7 +801,6 @@ object MediaPlaybackManager {
         } else {
             DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
-                .setDefaultRequestProperties(streamDefaultRequestProperties)
                 .setUserAgent(userAgent)
         }
     }
@@ -768,7 +818,13 @@ object MediaPlaybackManager {
                 DashMediaSource.Factory(factory).createMediaSource(item)
             }
             else -> {
-                ProgressiveMediaSource.Factory(factory).createMediaSource(item)
+                // File progresif googlevideo wajib memakai BoundedRangeHttpDataSource
+                // (lihat kelas di bawah berkas ini); manifest HLS/DASH tidak, karena
+                // segmennya sudah dibatasi oleh parser manifest.
+                val boundedFactory = DataSource.Factory {
+                    BoundedRangeHttpDataSource(factory)
+                }
+                ProgressiveMediaSource.Factory(boundedFactory).createMediaSource(item)
             }
         }
     }
@@ -796,6 +852,7 @@ object MediaPlaybackManager {
                 it.copy(
                     isPlaying = false,
                     isLoadingStream = false,
+                    streamLoadStage = null,
                     streamLoadError = "Format siaran gagal dimuat (${t.javaClass.simpleName}). Ketuk Coba Lagi."
                 )
             }
@@ -1005,6 +1062,68 @@ object MediaPlaybackManager {
             } catch (_: Throwable) {
             }
         }
+    }
+}
+
+/**
+ * DataSource untuk stream file progresif googlevideo (hasil pencarian).
+ *
+ * URL adaptif Innertube (client ANDROID/IOS berparameter `rqh=1`) menolak request
+ * tanpa header Range dan menolak range terbuka `bytes=N-` dengan HTTP 403; hanya
+ * range terbatas yang diterima. ProgressiveMediaPeriod Media3 selalu membuka
+ * stream dengan DataSpec tanpa length, sehingga request pertamanya tidak membawa
+ * Range sama sekali dan request lanjutannya memakai range terbuka. Kelas ini
+ * mengubah setiap open tanpa length menjadi range terbatas per chunk (1 MB),
+ * berurutan mengikuti posisi baca loader. Loader Media3 membuka ulang stream
+ * pada posisi terakhir setiap kali chunk habis, sehingga seluruh berkas tetap
+ * terbaca sebagai satu stream utuh tanpa pernah mengirim range terbuka.
+ */
+private class BoundedRangeHttpDataSource(
+    private val delegateFactory: HttpDataSource.Factory
+) : HttpDataSource {
+
+    private val delegate: HttpDataSource = delegateFactory.createDataSource()
+
+    override fun open(dataSpec: DataSpec): Long {
+        val boundedSpec = if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
+            dataSpec.buildUpon().setLength(CHUNK_BYTES).build()
+        } else {
+            dataSpec
+        }
+        return delegate.open(boundedSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        delegate.read(buffer, offset, length)
+
+    override fun close() {
+        delegate.close()
+    }
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        delegate.addTransferListener(transferListener)
+    }
+
+    override fun getUri(): Uri? = delegate.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
+
+    override fun getResponseCode(): Int = delegate.responseCode
+
+    override fun setRequestProperty(key: String, value: String) {
+        delegate.setRequestProperty(key, value)
+    }
+
+    override fun clearRequestProperty(key: String) {
+        delegate.clearRequestProperty(key)
+    }
+
+    override fun clearAllRequestProperties() {
+        delegate.clearAllRequestProperties()
+    }
+
+    companion object {
+        private const val CHUNK_BYTES = 1024L * 1024L
     }
 }
 

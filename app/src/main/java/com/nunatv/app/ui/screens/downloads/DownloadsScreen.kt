@@ -34,9 +34,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -112,15 +116,26 @@ fun VideoItemCard(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    var isCardFocused by remember { mutableStateOf(false) }
+
+    // Layar ini selalu gelap: kartu aktif = bg putih, teks hitam.
+    val cardContainerColor = if (isCardFocused) Color.White else Color(0xFF1E1E1E)
+    val cardTitleColor = if (isCardFocused) Color.Black else Color.White
+    val cardMetaColor = if (isCardFocused) Color(0xFF555555) else Color.Gray
+
     Card(
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E)),
+        colors = CardDefaults.cardColors(
+            containerColor = cardContainerColor,
+            contentColor = cardTitleColor
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .dpadFocusable(
                 shape = RoundedCornerShape(12.dp),
                 onClick = onClick
             )
+            .onFocusChanged { isCardFocused = it.isFocused }
             .clickable(onClick = onClick)
     ) {
         Column {
@@ -170,14 +185,17 @@ fun VideoItemCard(
 
             // Info Video & Tombol Aksi
             Column(modifier = Modifier.padding(12.dp)) {
+                // Tinggi judul dikunci 2 baris agar semua kartu di grid sama tinggi.
                 Text(
                     text = video.title,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        color = cardTitleColor,
+                        lineHeight = 24.sp
                     ),
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.height(48.dp)
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -188,8 +206,12 @@ fun VideoItemCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
+                        val downloadDate = StorageUtils.formatDateId(video.downloadTimestamp)
                         val subtitleText = when (video.status) {
-                            DownloadStatus.COMPLETED -> StorageUtils.formatFileSize(video.fileSize)
+                            DownloadStatus.COMPLETED -> buildString {
+                                append(StorageUtils.formatFileSize(video.fileSize))
+                                if (downloadDate.isNotBlank()) append(" • Diunduh $downloadDate")
+                            }
                             DownloadStatus.DOWNLOADING -> "Mengunduh ${video.progress}%"
                             DownloadStatus.FAILED -> "Gagal"
                             DownloadStatus.QUEUED -> "Menunggu"
@@ -197,8 +219,12 @@ fun VideoItemCard(
                         Text(
                             text = subtitleText,
                             style = MaterialTheme.typography.bodySmall.copy(
-                                color = if (video.status == DownloadStatus.FAILED) Color.Red else Color.Gray
-                            )
+                                color = if (video.status == DownloadStatus.FAILED) Color.Red else cardMetaColor,
+                                lineHeight = 16.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.height(16.dp)
                         )
                     }
 
@@ -212,22 +238,29 @@ fun VideoItemCard(
                         Icon(
                             imageVector = Icons.Default.Delete,
                             contentDescription = "Hapus",
-                            tint = Color.Gray
+                            tint = cardMetaColor
                         )
                     }
                 }
 
-                if (video.status == DownloadStatus.DOWNLOADING) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { video.progress / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.DarkGray
-                    )
+                // Ruang progress selalu dicadangkan 10dp agar tinggi kartu
+                // tetap sama antara yang mengunduh dan yang sudah selesai.
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                ) {
+                    if (video.status == DownloadStatus.DOWNLOADING) {
+                        LinearProgressIndicator(
+                            progress = { video.progress / 100f },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.DarkGray
+                        )
+                    }
                 }
             }
         }

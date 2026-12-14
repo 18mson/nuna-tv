@@ -47,7 +47,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -177,6 +176,7 @@ fun PlayerScreen(
     val isLiveStream = playbackState.isLiveStream
     val isShortStream = playbackState.isShortStream
     val isLoadingStream = playbackState.isLoadingStream
+    val streamLoadStage = playbackState.streamLoadStage
     val isBuffering = playbackState.isBuffering
     val bufferedPositionMs = playbackState.bufferedPositionMs
     val streamLoadError = playbackState.streamLoadError
@@ -253,13 +253,26 @@ fun PlayerScreen(
     val firstRecFocusRequester = remember { FocusRequester() }
     val topMenuChannelFocusRequester = remember { FocusRequester() }
     val topMenuQualityFocusRequester = remember { FocusRequester() }
+    val retryFocusRequester = remember { FocusRequester() }
 
     val isOverlayActive = !isInPictureInPictureMode &&
         (showAutoplayCountdown || showRecommendations || showTopMenu)
 
+    // Saat error stream muncul, pindahkan fokus D-Pad langsung ke tombol Coba Lagi
+    // agar pengguna TV bisa konfirmasi dengan OK tanpa navigasi manual.
+    LaunchedEffect(streamLoadError) {
+        if (streamLoadError != null) {
+            delay(80)
+            try {
+                retryFocusRequester.requestFocus()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     // Kembalikan fokus ke Video setiap kali popup/menu selesai atau ditutup
     LaunchedEffect(isOverlayActive, currentVideo.localFilePath) {
-        if (!isOverlayActive) {
+        if (!isOverlayActive && streamLoadError == null && !isLoadingStream) {
             delay(60)
             try {
                 playerFocusRequester.requestFocus()
@@ -451,7 +464,13 @@ fun PlayerScreen(
 
                 // Jika popup (Download / Autoplay / Rekomendasi) sedang tampil,
                 // biarkan fokus D-Pad sepenuhnya berada di dalam popup tersebut!
-                if (isOverlayActive) {
+                // Hal yang sama berlaku saat loading / error stream: tombol
+                // Coba Lagi, Kembali, dan back di bar atas overlay error harus
+                // menerima OK/DPAD. Tanpa guard ini, onPreviewKeyEvent di Box
+                // luar akan menelan DPAD_CENTER (toggle play/pause) sebelum
+                // tombol terfokus sempat menerimanya, sehingga remote TV tidak
+                // bisa konfirmasi Coba Lagi sama sekali.
+                if (isOverlayActive || isLoadingStream || streamLoadError != null) {
                     return@onPreviewKeyEvent false
                 }
 
@@ -806,6 +825,14 @@ fun PlayerScreen(
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
+                        if (!streamLoadStage.isNullOrBlank()) {
+                            Text(
+                                text = streamLoadStage,
+                                color = Color.LightGray,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                         Text(
                             text = currentVideo.title,
                             color = Color.LightGray,
@@ -838,11 +865,13 @@ fun PlayerScreen(
                                     contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 shape = RoundedCornerShape(50),
-                                modifier = Modifier.dpadFocusable(
-                                    shape = RoundedCornerShape(50),
-                                    style = FocusStyle.CTA,
-                                    onClick = onRetryStream
-                                )
+                                modifier = Modifier
+                                    .focusRequester(retryFocusRequester)
+                                    .dpadFocusable(
+                                        shape = RoundedCornerShape(50),
+                                        style = FocusStyle.CTA,
+                                        onClick = onRetryStream
+                                    )
                             ) {
                                 Text(
                                     text = "Coba Lagi",
@@ -912,10 +941,12 @@ fun PlayerScreen(
             ) {
                 val isCompact = maxWidth < 600.dp
                 val hasTrackSwitch = allVideos.size > 1 && recommendations.isNotEmpty()
-                val sideBtnSize = if (isCompact) 44.dp else 52.dp
-                val sideIconSize = if (isCompact) 26.dp else 34.dp
-                val playBtnSize = if (isCompact) 58.dp else 70.dp
-                val centerGap = if (isCompact) 14.dp else 24.dp
+                // Di portrait split area player pendek, perkecil tombol tengah agar
+                // tidak bertabrakan dengan bar atas/bawah. TV selalu false di sini.
+                val sideBtnSize = if (isMobileSplitView) 40.dp else if (isCompact) 44.dp else 52.dp
+                val sideIconSize = if (isMobileSplitView) 24.dp else if (isCompact) 26.dp else 34.dp
+                val playBtnSize = if (isMobileSplitView) 52.dp else if (isCompact) 58.dp else 70.dp
+                val centerGap = if (isMobileSplitView) 12.dp else if (isCompact) 14.dp else 24.dp
 
                 // Top Bar: Baris 1 selalu Back + Judul + Perkecil/Popup (Mobile); Pills reflow ke Baris 2 di layar sempit
                 Column(
@@ -1013,7 +1044,10 @@ fun PlayerScreen(
                                     fontSize = 12.sp,
                                     maxLines = 1
                                 )
-                            } else {
+                            } else if (!isMobileSplitView) {
+                                // Di mode portrait (split view), Pengaturan cukup lewat
+                                // tombol kualitas di bawah player; pill di bar atas
+                                // hanya untuk landscape/non-split. TV tidak terpengaruh.
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1032,7 +1066,10 @@ fun PlayerScreen(
                         }
                     }
 
-                    if (isCompact && !isTv) {
+                    // Baris kedua "Pengaturan" hanya untuk layar kompak non-split
+                    // (mis. landscape di HP kecil). Di portrait split, pengaturan
+                    // sudah ada di bawah player sehingga pill ini dihilangkan.
+                    if (isCompact && !isTv && !isMobileSplitView) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1189,7 +1226,7 @@ fun PlayerScreen(
                         .padding(
                             start = if (isMobileSplitView) 0.dp else (if (isCompact) 12.dp else 20.dp),
                             end = if (isMobileSplitView) 0.dp else (if (isCompact) 12.dp else 20.dp),
-                            bottom = if (isMobileSplitView) 0.dp else (if (isTv) 16.dp else 6.dp)
+                            bottom = if (isMobileSplitView) 2.dp else (if (isTv) 16.dp else 6.dp)
                         )
                 ) {
                     val controlRow = @Composable {
@@ -1315,11 +1352,12 @@ fun PlayerScreen(
                                 .toFloat()
                                 .coerceIn(0f, maxRange)
                             val bufferedFraction = (bufferedPositionMs.toFloat() / maxRange).coerceIn(0f, 1f)
-                            // Slider Seekbar Waktu dengan track buffer abu-abu di belakang progress aktif
+                            // Slider Seekbar Waktu dengan track buffer abu-abu di belakang progress aktif.
+                            // Di portrait split, tanpa offset dan tinggi slider dipadatkan
+                            // (lihat Slider di bawah) agar track rapat di bawah baris
+                            // durasi/fullscreen, bukan melayang jauh di bawahnya.
                             Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .offset(y = if (isMobileSplitView) 12.dp else 0.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
@@ -1355,6 +1393,11 @@ fun PlayerScreen(
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        // Portrait split: padatkan tinggi slider bawaan
+                                        // M3 (~44dp) menjadi 28dp agar tidak ada gap besar
+                                        // antara baris durasi/fullscreen dan track.
+                                        // TV & landscape tetap memakai tinggi bawaan.
+                                        .then(if (isMobileSplitView) Modifier.height(28.dp) else Modifier)
                                         .focusProperties { canFocus = false }
                                 )
                             }

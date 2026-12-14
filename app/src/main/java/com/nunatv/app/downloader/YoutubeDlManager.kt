@@ -209,9 +209,11 @@ object YoutubeDlManager {
     suspend fun resolvePlayableVideo(
         context: Context,
         videoUrl: String,
-        preferredHeight: Int = 720
+        preferredHeight: Int = 720,
+        onStage: ((String) -> Unit)? = null
     ): ResolvedYoutubeVideo? = withContext(Dispatchers.IO) {
         try {
+            val resolveStartedAt = System.currentTimeMillis()
             val targetUrl = cleanUrl(videoUrl)
             val fallbackId = extractVideoId(targetUrl) ?: ""
             val cacheKey = if (fallbackId.isNotBlank()) "$fallbackId:$preferredHeight" else "$targetUrl:$preferredHeight"
@@ -227,19 +229,25 @@ object YoutubeDlManager {
             // Kegagalan di jalur cepat tidak boleh menggagalkan seluruh proses; selalu
             // lanjut ke fallback yt-dlp agar pemutaran tidak langsung berakhir error.
             if (fallbackId.isNotBlank()) {
+                onStage?.invoke("Menghubungi YouTube (jalur cepat)…")
+                val fastStartedAt = System.currentTimeMillis()
                 val fastResolved = try {
                     resolveViaInnertubePlayerFast(fallbackId, preferredHeight)
                 } catch (e: Throwable) {
                     Log.w(TAG, "Jalur cepat Innertube gagal untuk $fallbackId: ${e.message}")
                     null
                 }
+                Log.d(TAG, "Jalur cepat Innertube $fallbackId selesai dalam ${System.currentTimeMillis() - fastStartedAt}ms, hasil=${fastResolved?.activeQuality?.label ?: "null"}")
                 if (fastResolved != null) {
                     streamCache[cacheKey] = System.currentTimeMillis() to fastResolved
                     return@withContext fastResolved
                 }
+                onStage?.invoke("Jalur cepat gagal, memakai yt-dlp (bisa lebih lama)…")
             }
 
-            resolveViaYtDlpOnly(context, targetUrl, preferredHeight)
+            val ytDlpResult = resolveViaYtDlpOnly(context, targetUrl, preferredHeight)
+            Log.d(TAG, "Resolve $fallbackId total ${System.currentTimeMillis() - resolveStartedAt}ms, hasil=${ytDlpResult?.activeQuality?.label ?: "null"}")
+            ytDlpResult
         } catch (e: Throwable) {
             Log.e(TAG, "Gagal mengambil stream URL: ${e.message}", e)
             null
@@ -514,7 +522,11 @@ object YoutubeDlManager {
         preferredHeight: Int
     ): ResolvedYoutubeVideo? {
         var bestFallback: ResolvedYoutubeVideo? = null
-        val fastResult = withTimeoutOrNull(4500L) {
+        // Budget 6 detik: POST + probe dua client paralel di jaringan TV yang lambat
+        // sering butuh >4.5s; kandidat yang sudah jadi tidak boleh hilang hanya
+        // karena client satunya belum selesai. Bila timeout tetap terjadi,
+        // bestFallback yang terkumpul tetap dipakai (baris return di bawah).
+        val fastResult = withTimeoutOrNull(6000L) {
             coroutineScope {
                 // ANDROID_VR dihapus dari kandidat: format adaptifnya kini hanya
                 // signatureCipher (tanpa url) dan satu-satunya muxed-nya selalu 403,
@@ -573,7 +585,7 @@ object YoutubeDlManager {
         return fastResult ?: bestFallback
     }
 
-    private fun fetchInnertubeSingleClient(
+    private suspend fun fetchInnertubeSingleClient(
         videoId: String,
         preferredHeight: Int,
         clientName: String,
@@ -607,8 +619,8 @@ object YoutubeDlManager {
 
             val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 2500
+                readTimeout = 2500
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("User-Agent", userAgent)
@@ -728,8 +740,19 @@ object YoutubeDlManager {
             // opsi terblokir, kandidat ini dibuang (return null) agar pemanggil lanjut
             // ke fallback yt-dlp alih-alih menyerahkan URL mati ke ExoPlayer.
             val activeAudioUrl = activeQuality.audioUrl
-            val activeStreamBlocked = !isStreamUrlAccessible(activeQuality.videoUrl, userAgent) ||
-                (activeAudioUrl != null && !isStreamUrlAccessible(activeAudioUrl, userAgent))
+            // Probe video & audio dilakukan paralel: bila berurutan, dua probe
+            // lambat bisa menghabiskan seluruh budget jalur cepat sebelum kandidat
+            // sempat terbentuk, lalu aplikasi jatuh ke yt-dlp yang jauh lebih lama.
+            val (videoAccessible, audioAccessible) = coroutineScope {
+                val videoProbe = async(Dispatchers.IO) {
+                    isStreamUrlAccessible(activeQuality.videoUrl, userAgent)
+                }
+                val audioProbe = async(Dispatchers.IO) {
+                    activeAudioUrl?.let { isStreamUrlAccessible(it, userAgent) } ?: true
+                }
+                videoProbe.await() to audioProbe.await()
+            }
+            val activeStreamBlocked = !videoAccessible || !audioAccessible
             if (activeStreamBlocked) {
                 val muxedOnly = verifiedOptions.filter { option ->
                     option.audioUrl == null &&
@@ -783,8 +806,8 @@ object YoutubeDlManager {
         return try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 1500
-                readTimeout = 1500
+                connectTimeout = 1000
+                readTimeout = 1000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", userAgent)
                 setRequestProperty("Referer", "https://www.youtube.com/")
@@ -904,8 +927,8 @@ object YoutubeDlManager {
 
             val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 2500
+                readTimeout = 2500
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 if (userAgent != null) setRequestProperty("User-Agent", userAgent)

@@ -251,7 +251,8 @@ class AppPreferences(private val context: Context) {
                         durationText = obj.optString("durationText", ""),
                         viewCountText = obj.optString("viewCountText", ""),
                         thumbnailUrl = obj.optString("thumbnailUrl", "https://i.ytimg.com/vi/$vid/hqdefault.jpg"),
-                        channelId = obj.optString("channelId", "")
+                        channelId = obj.optString("channelId", ""),
+                        publishedText = obj.optString("publishedText", "")
                     )
                 )
             }
@@ -299,6 +300,7 @@ class AppPreferences(private val context: Context) {
                         put("viewCountText", entry.viewCountText)
                         put("thumbnailUrl", entry.thumbnailUrl)
                         put("channelId", entry.channelId)
+                        put("publishedText", entry.publishedText)
                     }
                 )
             }

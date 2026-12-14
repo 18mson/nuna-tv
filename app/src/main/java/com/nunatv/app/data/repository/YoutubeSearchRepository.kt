@@ -22,7 +22,10 @@ data class YoutubeSearchItem(
     val durationText: String,
     val viewCountText: String,
     val thumbnailUrl: String,
-    val channelId: String = ""
+    val channelId: String = "",
+    // Teks waktu posting relatif dari YouTube, mis. "3 hari yang lalu".
+    // Kosong bila sumber data tidak menyediakannya (riwayat lama, Shorts, dll).
+    val publishedText: String = ""
 ) {
     val watchUrl: String
         get() = if (isShort) {
@@ -45,6 +48,12 @@ data class ChannelDataResult(
     val videos: List<YoutubeSearchItem>
 )
 
+/** Satu halaman hasil pencarian beserta token halaman berikutnya (null bila habis). */
+data class SearchPage(
+    val items: List<YoutubeSearchItem>,
+    val continuationToken: String? = null
+)
+
 enum class YoutubeContentFilter(val label: String) {
     ALL("Semua"),
     LONG("Video (>= 4 mnt)"),
@@ -65,6 +74,35 @@ object YoutubeSearchRepository {
     private const val INNERTUBE_NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
     private const val INNERTUBE_BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
     private const val SUGGEST_URL = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=id&gl=ID&q="
+
+    /** Ubah epoch millis waktu posting menjadi teks relatif Bahasa Indonesia. */
+    fun relativePublishedText(epochMs: Long): String {
+        if (epochMs <= 0L) return ""
+        val diffMs = (System.currentTimeMillis() - epochMs).coerceAtLeast(0L)
+        val minutes = diffMs / 60_000L
+        val hours = minutes / 60L
+        val days = hours / 24L
+        return when {
+            minutes < 60L -> "Baru saja"
+            hours < 24L -> "$hours jam yang lalu"
+            days < 7L -> "$days hari yang lalu"
+            days < 30L -> "${days / 7L} minggu yang lalu"
+            days < 365L -> "${days / 30L} bulan yang lalu"
+            else -> "${days / 365L} tahun yang lalu"
+        }
+    }
+
+    private fun uploadDateToEpochMs(raw: String): Long {
+        // Format yt-dlp "upload_date": yyyyMMdd (UTC), mis. "20240115".
+        if (raw.length != 8 || !raw.all { it.isDigit() }) return 0L
+        return try {
+            val fmt = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+            fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+            fmt.parse(raw)?.time ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
 
     fun parseDurationSeconds(durationText: String): Long? {
         val clean = durationText.trim()
@@ -533,12 +571,19 @@ object YoutubeSearchRepository {
         }
     }
 
-    suspend fun search(context: Context, query: String): Result<List<YoutubeSearchItem>> = withContext(Dispatchers.IO) {
+    suspend fun search(context: Context, query: String): Result<List<YoutubeSearchItem>> =
+        searchPaged(context, query).map { it.items }
+
+    /**
+     * Halaman pertama pencarian beserta token continuation untuk halaman berikutnya.
+     * Fallback yt-dlp tidak mendukung pagination sehingga tokennya selalu null.
+     */
+    suspend fun searchPaged(context: Context, query: String): Result<SearchPage> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim().ifEmpty { "trending indonesia" }
         try {
-            val fastResults = searchViaInnertube(cleanQuery)
-            if (fastResults.isNotEmpty()) {
-                return@withContext Result.success(fastResults)
+            val page = searchViaInnertubePaged(cleanQuery)
+            if (page.items.isNotEmpty()) {
+                return@withContext Result.success(page)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Innertube search fallback ke yt-dlp: ${e.message}")
@@ -547,25 +592,47 @@ object YoutubeSearchRepository {
         // Fallback via yt-dlp jika Innertube gagal
         try {
             val ytDlpResults = searchViaYtDlp(context, cleanQuery)
-            Result.success(ytDlpResults)
+            Result.success(SearchPage(ytDlpResults, continuationToken = null))
         } catch (e: Throwable) {
             Log.e(TAG, "Gagal mencari video YouTube: ${e.message}", e)
             Result.failure(e)
         }
     }
 
+    /** Halaman pencarian berikutnya melalui token continuation Innertube. */
+    suspend fun searchContinuation(query: String, continuationToken: String): Result<SearchPage> =
+        withContext(Dispatchers.IO) {
+            try {
+                Result.success(searchViaInnertubePaged(query, continuationToken))
+            } catch (e: Exception) {
+                Log.w(TAG, "Gagal memuat halaman pencarian lanjutan: ${e.message}")
+                Result.failure(e)
+            }
+        }
+
     /**
      * Mengambil daftar video YouTube Shorts (vertikal) berdasarkan topik atau tren terkini.
      */
-    suspend fun getShortsFeed(context: Context, topic: String = ""): Result<List<YoutubeSearchItem>> = withContext(Dispatchers.IO) {
+    suspend fun getShortsFeed(context: Context, topic: String = ""): Result<List<YoutubeSearchItem>> =
+        getShortsPage(context, topic, continuationToken = null).map { it.items }
+
+    /**
+     * Satu halaman Shorts. Halaman pertama (token null) memiliki fallback yt-dlp;
+     * halaman lanjutan hanya lewat continuation Innertube.
+     */
+    suspend fun getShortsPage(
+        context: Context,
+        topic: String = "",
+        continuationToken: String? = null
+    ): Result<SearchPage> = withContext(Dispatchers.IO) {
         val query = topic.trim()
             .takeIf { it.isNotBlank() }
             ?.let { "$it #shorts" }
             ?: "shorts trending indonesia #shorts"
 
         try {
-            val raw = searchViaInnertube(query)
-            val normalized = raw
+            val page = searchViaInnertubePaged(query, continuationToken)
+            val normalized = page.items
                 .filter { item ->
                     val sec = parseDurationSeconds(item.durationText)
                     item.isShort || (sec != null && sec in 1L..75L)
@@ -574,25 +641,39 @@ object YoutubeSearchRepository {
                     if (item.isShort) item else item.copy(durationText = "SHORTS")
                 }
             if (normalized.isNotEmpty()) {
-                return@withContext Result.success(normalized)
+                return@withContext Result.success(SearchPage(normalized, page.continuationToken))
             }
-            if (raw.isNotEmpty()) {
-                return@withContext Result.success(raw.take(18).map { it.copy(durationText = "SHORTS") })
+            if (page.items.isNotEmpty()) {
+                return@withContext Result.success(
+                    SearchPage(
+                        page.items.take(18).map { it.copy(durationText = "SHORTS") },
+                        page.continuationToken
+                    )
+                )
+            }
+            if (continuationToken != null) {
+                return@withContext Result.success(SearchPage(emptyList(), page.continuationToken))
             }
         } catch (e: Exception) {
             Log.w(TAG, "Innertube shorts fallback ke yt-dlp: ${e.message}")
+            if (continuationToken != null) {
+                return@withContext Result.failure(e)
+            }
         }
 
         try {
             val fallback = searchViaYtDlp(context, query)
                 .map { it.copy(durationText = "SHORTS") }
-            Result.success(fallback)
+            Result.success(SearchPage(fallback, continuationToken = null))
         } catch (e: Throwable) {
             Result.failure(e)
         }
     }
 
-    private fun searchViaInnertube(query: String): List<YoutubeSearchItem> {
+    private fun searchViaInnertube(query: String): List<YoutubeSearchItem> =
+        searchViaInnertubePaged(query).items
+
+    private fun searchViaInnertubePaged(query: String, continuationToken: String? = null): SearchPage {
         val connection = (URL(INNERTUBE_SEARCH_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 10_000
@@ -612,6 +693,9 @@ object YoutubeSearchRepository {
                 })
             })
             put("query", query)
+            if (!continuationToken.isNullOrBlank()) {
+                put("continuation", continuationToken)
+            }
         }
 
         OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
@@ -630,7 +714,49 @@ object YoutubeSearchRepository {
         val collected = mutableListOf<YoutubeSearchItem>()
         val seenIds = mutableSetOf<String>()
         extractVideoRenderers(root, collected, seenIds)
-        return collected
+        return SearchPage(collected, findContinuationToken(root))
+    }
+
+    /**
+     * Cari token halaman berikutnya di respons search Innertube, dalam urutan prioritas:
+     * 1) continuationItemRenderer (halaman pertama),
+     * 2) nextContinuationData (halaman lanjutan: continuationContents...continuations),
+     * 3) continuationCommand mana pun.
+     */
+    private fun findContinuationToken(node: Any?): String? {
+        findObjectByKey(node, "continuationItemRenderer")
+            ?.optJSONObject("continuationEndpoint")
+            ?.optJSONObject("continuationCommand")
+            ?.optString("token", "")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        findObjectByKey(node, "nextContinuationData")
+            ?.optString("continuation", "")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        return findObjectByKey(node, "continuationCommand")
+            ?.optString("token", "")
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    private fun findObjectByKey(node: Any?, key: String): JSONObject? {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject(key)?.let { return it }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    findObjectByKey(node.opt(keys.next()), key)?.let { return it }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    findObjectByKey(node.opt(i), key)?.let { return it }
+                }
+            }
+        }
+        return null
     }
 
     private fun extractVideoRenderers(
@@ -709,6 +835,7 @@ object YoutubeSearchRepository {
             .ifBlank { "YouTube Shorts ($videoId)" }
 
         val viewCount = readTextRuns(renderer.optJSONObject("viewCountText"))
+        val published = readTextRuns(renderer.optJSONObject("publishedTimeText"))
         val thumbs = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
         val thumbUrl = if (thumbs != null && thumbs.length() > 0) {
             thumbs.optJSONObject(thumbs.length() - 1)?.optString("url", "").orEmpty()
@@ -722,7 +849,8 @@ object YoutubeSearchRepository {
             channel = "Shorts",
             durationText = "SHORTS",
             viewCountText = viewCount,
-            thumbnailUrl = thumbUrl
+            thumbnailUrl = thumbUrl,
+            publishedText = published
         )
     }
 
@@ -831,6 +959,8 @@ object YoutubeSearchRepository {
         val viewCount = readTextRuns(renderer.optJSONObject("shortViewCountText"))
             .ifBlank { readTextRuns(renderer.optJSONObject("viewCountText")) }
 
+        val published = readTextRuns(renderer.optJSONObject("publishedTimeText"))
+
         val thumbs = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
         val bestThumb = if (thumbs != null && thumbs.length() > 0) {
             thumbs.optJSONObject(thumbs.length() - 1)?.optString("url", "")
@@ -850,7 +980,8 @@ object YoutubeSearchRepository {
             durationText = duration,
             viewCountText = viewCount,
             thumbnailUrl = thumbnailUrl,
-            channelId = channelId
+            channelId = channelId,
+            publishedText = published
         )
     }
 
@@ -890,6 +1021,8 @@ object YoutubeSearchRepository {
                 val s = durSec % 60
                 String.format("%d:%02d", m, s)
             } else ""
+            val epochMs = entry.optLong("timestamp", 0L).takeIf { it > 0L }?.times(1000L)
+                ?: uploadDateToEpochMs(entry.optString("upload_date", ""))
             list.add(
                 YoutubeSearchItem(
                     videoId = id,
@@ -897,7 +1030,8 @@ object YoutubeSearchRepository {
                     channel = channel,
                     durationText = durText,
                     viewCountText = "",
-                    thumbnailUrl = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+                    thumbnailUrl = "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+                    publishedText = relativePublishedText(epochMs)
                 )
             )
         }

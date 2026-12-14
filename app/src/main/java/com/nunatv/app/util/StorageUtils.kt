@@ -196,6 +196,13 @@ object StorageUtils {
     /**
      * Format durasi detik ke hh:mm:ss atau mm:ss.
      */
+    /** Format epoch millis menjadi tanggal Bahasa Indonesia, mis. "12 Des 2026". */
+    fun formatDateId(epochMs: Long): String {
+        if (epochMs <= 0L) return ""
+        return java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale("id", "ID"))
+            .format(java.util.Date(epochMs))
+    }
+
     fun formatDuration(seconds: Long): String {
         val hrs = seconds / 3600
         val mins = (seconds % 3600) / 60

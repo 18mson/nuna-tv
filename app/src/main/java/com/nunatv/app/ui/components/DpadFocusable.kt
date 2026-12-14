@@ -14,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -26,7 +25,8 @@ import androidx.compose.ui.unit.dp
  * dan tidak memakai border merah yang sama di semua tempat.
  */
 enum class FocusStyle {
-    /** Kartu video & banner: ring putih tajam + elevasi bayangan + scale ringan. */
+    /** Kartu video & banner: ring tajam saja, tanpa scale/shadow agar ukuran
+     *  kartu dan tinggi row tidak berubah saat fokus berpindah. */
     CARD,
 
     /** Tombol aksi utama (Putar, Download, Cari): outer ring putih kontras tinggi. */
@@ -61,7 +61,9 @@ fun Modifier.dpadFocusable(
         !isFocused -> 1f
         focusedScale != null -> focusedScale
         else -> when (style) {
-            FocusStyle.CARD -> 1.04f
+            // CARD sengaja tanpa scale: kartu aktif dibedakan lewat inversi warna
+            // container/teks oleh komponennya sendiri, bukan perubahan ukuran.
+            FocusStyle.CARD -> 1.0f
             FocusStyle.CTA -> 1.05f
             FocusStyle.PILL -> 1.02f
             FocusStyle.NAV -> 1.02f
@@ -102,13 +104,6 @@ fun Modifier.dpadFocusable(
 
     return this
         .scale(scale)
-        .then(
-            if (isFocused && style == FocusStyle.CARD) {
-                Modifier.shadow(elevation = 10.dp, shape = shape, clip = false)
-            } else {
-                Modifier
-            }
-        )
         .then(
             if (focusBackground != Color.Transparent) {
                 Modifier.background(focusBackground, shape)

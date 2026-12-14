@@ -1222,6 +1222,7 @@ fun HomeVideoCard(
     val coroutineScope = rememberCoroutineScope()
     var longPressJob by remember { mutableStateOf<Job?>(null) }
     var longPressTriggered by remember { mutableStateOf(false) }
+    var isCardFocused by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -1229,9 +1230,19 @@ fun HomeVideoCard(
         }
     }
 
+    // Kartu aktif memakai inversi warna tema: tema gelap bg putih/teks hitam,
+    // tema terang bg hitam/teks putih.
+    val scheme = MaterialTheme.colorScheme
+    val cardContainerColor = if (isCardFocused) scheme.onSurface else scheme.surfaceContainer
+    val cardTitleColor = if (isCardFocused) scheme.surface else scheme.onSurface
+    val cardMetaColor = if (isCardFocused) scheme.surface.copy(alpha = 0.68f) else scheme.onSurfaceVariant
+
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(
+            containerColor = cardContainerColor,
+            contentColor = cardTitleColor
+        ),
         modifier = modifier
             .fillMaxWidth()
             .dpadFocusable(
@@ -1284,6 +1295,7 @@ fun HomeVideoCard(
                 false
             }
             .onFocusChanged { focusState ->
+                isCardFocused = focusState.isFocused
                 if (!focusState.isFocused) {
                     longPressJob?.cancel()
                     longPressJob = null
@@ -1457,7 +1469,9 @@ fun HomeVideoCard(
                 }
             }
 
-            // Progress bar saat sedang mengunduh / menyiapkan (0%)
+            // Progress bar saat sedang mengunduh / menyiapkan (0%).
+            // Ruang 3dp selalu dicadangkan agar tinggi kartu tidak berubah
+            // antara kartu yang sedang mengunduh dan yang sudah selesai.
             if (video.status == DownloadStatus.DOWNLOADING || video.status == DownloadStatus.QUEUED) {
                 LinearProgressIndicator(
                     progress = { (video.progress.coerceIn(0, 100)) / 100f },
@@ -1465,39 +1479,45 @@ fun HomeVideoCard(
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                 )
+            } else {
+                Spacer(modifier = Modifier.fillMaxWidth().height(3.dp))
             }
 
             // Info Detail Video (atau Skeleton saat metadata sedang diambil)
             Column(modifier = Modifier.padding(12.dp)) {
                 if (isPreparingMetadata) {
+                    // Total tinggi skeleton sama dengan blok judul 2 baris di bawahnya.
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.88f)
-                            .height(14.dp)
+                            .height(20.dp)
                             .background(
                                 Color(0xFF383838).copy(alpha = skeletonAlpha),
                                 RoundedCornerShape(4.dp)
                             )
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.54f)
-                            .height(12.dp)
+                            .height(16.dp)
                             .background(
                                 Color(0xFF303030).copy(alpha = skeletonAlpha),
                                 RoundedCornerShape(4.dp)
                             )
                     )
                 } else {
+                    // Tinggi judul dikunci 2 baris agar semua kartu di row sama tinggi.
                     Text(
                         text = video.title,
                         style = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.SemiBold
+                            color = cardTitleColor,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 20.sp
                         ),
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.height(40.dp)
                     )
                 }
 
@@ -1512,19 +1532,34 @@ fun HomeVideoCard(
                         Text(
                             text = "${video.resolution} • ${StorageUtils.formatFileSize(video.fileSize)}",
                             style = MaterialTheme.typography.bodySmall.copy(
-                                color = Color.Gray,
-                                fontSize = 11.sp
-                            )
+                                color = cardMetaColor,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.height(15.dp)
                         )
-                        if (video.playCount > 0) {
-                            Text(
-                                text = "Diputar ${video.playCount}x",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = Color(0xFF90CAF9),
-                                    fontSize = 11.sp
-                                )
-                            )
-                        }
+                        // Baris kedua selalu dirender (jumlah putar opsional +
+                        // tanggal unduhan) agar tinggi kartu konsisten.
+                        val downloadDate = StorageUtils.formatDateId(video.downloadTimestamp)
+                        Text(
+                            text = buildString {
+                                if (video.playCount > 0) {
+                                    append("Diputar ${video.playCount}x")
+                                    if (downloadDate.isNotBlank()) append(" • ")
+                                }
+                                if (downloadDate.isNotBlank()) append("Diunduh $downloadDate")
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = if (isCardFocused) cardMetaColor else Color(0xFF90CAF9),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.height(15.dp)
+                        )
                     }
 
                     if (!isTv) {
@@ -1535,7 +1570,7 @@ fun HomeVideoCard(
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
                                 contentDescription = "Opsi Video",
-                                tint = Color(0xFFCCCCCC),
+                                tint = if (isCardFocused) cardMetaColor else Color(0xFFCCCCCC),
                                 modifier = Modifier.size(18.dp)
                             )
                         }

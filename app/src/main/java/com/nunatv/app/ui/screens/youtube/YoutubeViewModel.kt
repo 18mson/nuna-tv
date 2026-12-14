@@ -10,6 +10,7 @@ import com.nunatv.app.data.repository.YoutubeContentFilter
 import com.nunatv.app.data.repository.YoutubeSearchItem
 import com.nunatv.app.data.repository.YoutubeSearchRepository
 import com.nunatv.app.data.repository.YoutubeSortOption
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +29,8 @@ data class YoutubeTabUiState(
     val shortsList: List<YoutubeSearchItem> = emptyList(),
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val canLoadMore: Boolean = false,
     val errorMessage: String? = null,
     val hasLoadedOnce: Boolean = false
 )
@@ -44,6 +47,20 @@ class YoutubeViewModel(
     val gridState: LazyGridState = LazyGridState()
     val mobileListState: LazyListState = LazyListState()
 
+    // Pagination berbasis continuation token Innertube (mode SEARCH / SHORTS)
+    private var paginationToken: String? = null
+    private var paginationQuery: String = ""
+    private var paginationMode: String = ""
+    private var loadMoreJob: Job? = null
+
+    private fun resetPagination(mode: String = "", query: String = "", token: String? = null) {
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        paginationMode = mode
+        paginationQuery = query
+        paginationToken = token
+    }
+
     fun ensureInitialFeedLoaded() {
         val current = _uiState.value
         if (!current.hasLoadedOnce && current.activeCategory == "FOR_YOU" && !current.isLoading) {
@@ -52,6 +69,7 @@ class YoutubeViewModel(
     }
 
     fun showSubscriptions() {
+        resetPagination()
         _uiState.update {
             it.copy(
                 activeCategory = "SUBSCRIPTIONS",
@@ -60,6 +78,8 @@ class YoutubeViewModel(
                 contentFilter = YoutubeContentFilter.ALL,
                 isLoading = false,
                 isRefreshing = false,
+                isLoadingMore = false,
+                canLoadMore = false,
                 errorMessage = null
             )
         }
@@ -71,6 +91,7 @@ class YoutubeViewModel(
             return
         }
         viewModelScope.launch {
+            resetPagination()
             _uiState.update {
                 it.copy(
                     activeCategory = "FOR_YOU",
@@ -79,6 +100,8 @@ class YoutubeViewModel(
                     contentFilter = YoutubeContentFilter.ALL,
                     isLoading = !asRefresh && it.results.isEmpty(),
                     isRefreshing = asRefresh,
+                    isLoadingMore = false,
+                    canLoadMore = false,
                     errorMessage = null
                 )
             }
@@ -115,6 +138,8 @@ class YoutubeViewModel(
                             shortsList = mergedShorts.ifEmpty { it.shortsList },
                             isLoading = false,
                             isRefreshing = false,
+                            isLoadingMore = false,
+                            canLoadMore = false,
                             hasLoadedOnce = true,
                             errorMessage = if (regularVideos.isEmpty()) "Belum ada video tersedia." else null
                         )
@@ -136,6 +161,7 @@ class YoutubeViewModel(
 
     fun loadShortsFeed(topic: String = "", asRefresh: Boolean = false) {
         viewModelScope.launch {
+            resetPagination(mode = "SHORTS", query = topic)
             val existingShorts = _uiState.value.shortsList
             _uiState.update {
                 it.copy(
@@ -144,18 +170,24 @@ class YoutubeViewModel(
                     contentFilter = YoutubeContentFilter.ALL,
                     isLoading = !asRefresh && existingShorts.isEmpty(),
                     isRefreshing = asRefresh,
+                    isLoadingMore = false,
+                    canLoadMore = false,
                     errorMessage = null
                 )
             }
-            val res = YoutubeSearchRepository.getShortsFeed(appContext, topic)
+            val res = YoutubeSearchRepository.getShortsPage(appContext, topic, continuationToken = null)
             res.fold(
-                onSuccess = { list ->
+                onSuccess = { page ->
+                    val list = page.items
+                    paginationToken = page.continuationToken
                     _uiState.update {
                         it.copy(
                             results = list,
                             shortsList = list.ifEmpty { it.shortsList },
                             isLoading = false,
                             isRefreshing = false,
+                            isLoadingMore = false,
+                            canLoadMore = page.continuationToken != null && list.isNotEmpty(),
                             hasLoadedOnce = true,
                             errorMessage = if (list.isEmpty()) "Belum ada video Shorts ditemukan." else null
                         )
@@ -167,6 +199,8 @@ class YoutubeViewModel(
                             results = existingShorts,
                             isLoading = false,
                             isRefreshing = false,
+                            isLoadingMore = false,
+                            canLoadMore = false,
                             errorMessage = if (existingShorts.isEmpty()) {
                                 "Gagal memuat Shorts: ${err.message ?: "Periksa koneksi internet"}"
                             } else null
@@ -202,6 +236,7 @@ class YoutubeViewModel(
             if (saveToHistory && query.isNotBlank()) {
                 appPreferences.addSearchHistory(query)
             }
+            resetPagination(mode = "SEARCH", query = query)
             _uiState.update {
                 it.copy(
                     searchQuery = query,
@@ -209,17 +244,23 @@ class YoutubeViewModel(
                     activeChannel = null,
                     isLoading = !asRefresh,
                     isRefreshing = asRefresh,
+                    isLoadingMore = false,
+                    canLoadMore = false,
                     errorMessage = null
                 )
             }
-            val res = YoutubeSearchRepository.search(appContext, query)
+            val res = YoutubeSearchRepository.searchPaged(appContext, query)
             res.fold(
-                onSuccess = { list ->
+                onSuccess = { page ->
+                    val list = page.items
+                    paginationToken = page.continuationToken
                     _uiState.update {
                         it.copy(
                             results = list,
                             isLoading = false,
                             isRefreshing = false,
+                            isLoadingMore = false,
+                            canLoadMore = page.continuationToken != null && list.isNotEmpty(),
                             hasLoadedOnce = true,
                             errorMessage = if (list.isEmpty()) "Video tidak ditemukan untuk \"$query\"." else null
                         )
@@ -230,6 +271,8 @@ class YoutubeViewModel(
                         it.copy(
                             isLoading = false,
                             isRefreshing = false,
+                            isLoadingMore = false,
+                            canLoadMore = false,
                             errorMessage = "Gagal memuat hasil: ${err.message ?: "Periksa koneksi internet"}"
                         )
                     }
@@ -239,17 +282,75 @@ class YoutubeViewModel(
     }
 
     fun selectWatchHistoryMode() {
+        resetPagination()
         _uiState.update {
             it.copy(
                 activeCategory = "WATCH_HISTORY",
                 searchQuery = "",
                 activeChannel = null,
+                isLoadingMore = false,
+                canLoadMore = false,
                 errorMessage = null
             )
         }
     }
 
+    /**
+     * Muat halaman pencarian berikutnya dan gabungkan ke hasil saat ini.
+     * Dipicu UI saat scroll/fokus mendekati akhir daftar. Hasil basi dari
+     * query/token lama dibuang agar tidak tercampur ke hasil yang baru.
+     */
+    fun loadMoreResults() {
+        val state = _uiState.value
+        val token = paginationToken ?: return
+        if (state.isLoading || state.isLoadingMore || !state.canLoadMore) return
+        val capturedMode = paginationMode
+        val capturedQuery = paginationQuery
+        val capturedToken = token
+
+        loadMoreJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMore = true) }
+            val res = when (capturedMode) {
+                "SHORTS" -> YoutubeSearchRepository.getShortsPage(
+                    appContext,
+                    capturedQuery,
+                    continuationToken = capturedToken
+                )
+                else -> YoutubeSearchRepository.searchContinuation(capturedQuery, capturedToken)
+            }
+            res.fold(
+                onSuccess = { page ->
+                    if (paginationToken != capturedToken) return@fold
+                    paginationToken = page.continuationToken
+                    _uiState.update { current ->
+                        val existingIds = current.results.map { it.videoId }.toSet()
+                        val appended = current.results + page.items.filter { it.videoId !in existingIds }
+                        val mergedShorts = if (capturedMode == "SHORTS") {
+                            val shortIds = current.shortsList.map { it.videoId }.toSet()
+                            current.shortsList + page.items.filter { it.videoId !in shortIds }
+                        } else {
+                            current.shortsList
+                        }
+                        current.copy(
+                            results = appended,
+                            shortsList = mergedShorts,
+                            isLoadingMore = false,
+                            canLoadMore = page.continuationToken != null && page.items.isNotEmpty()
+                        )
+                    }
+                },
+                onFailure = {
+                    if (paginationToken != capturedToken) return@fold
+                    // Hentikan pemicu otomatis agar tidak retry tanpa henti;
+                    // pengguna bisa memuat ulang lewat pull-to-refresh / cari ulang.
+                    _uiState.update { it.copy(isLoadingMore = false, canLoadMore = false) }
+                }
+            )
+        }
+    }
+
     fun openChannelPage(dest: ChannelDestination) {
+        resetPagination()
         _uiState.update {
             it.copy(
                 activeCategory = "CHANNEL",
@@ -257,6 +358,8 @@ class YoutubeViewModel(
                 contentFilter = YoutubeContentFilter.ALL,
                 activeChannel = dest,
                 isLoading = true,
+                isLoadingMore = false,
+                canLoadMore = false,
                 errorMessage = null
             )
         }

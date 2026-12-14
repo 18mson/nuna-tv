@@ -340,6 +340,30 @@ fun TvYoutubeScreen(
             }
         }
 
+        // Pagination: muat halaman berikutnya saat item terakhir yang terlihat
+        // sudah mendekati akhir daftar (grid TV/Shorts maupun list mobile).
+        val shouldLoadMore by remember(uiState.canLoadMore, uiState.isLoadingMore, uiState.results.size) {
+            derivedStateOf {
+                if (!uiState.canLoadMore || uiState.isLoadingMore) {
+                    false
+                } else {
+                    val gridInfo = youtubeViewModel.gridState.layoutInfo
+                    val gridTotal = gridInfo.totalItemsCount
+                    val gridLastVisible = gridInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                    val listInfo = youtubeViewModel.mobileListState.layoutInfo
+                    val listTotal = listInfo.totalItemsCount
+                    val listLastVisible = listInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                    (gridTotal > 0 && gridLastVisible >= gridTotal - 6) ||
+                        (listTotal > 0 && listLastVisible >= listTotal - 4)
+                }
+            }
+        }
+        LaunchedEffect(shouldLoadMore) {
+            if (shouldLoadMore) {
+                youtubeViewModel.loadMoreResults()
+            }
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
             if (uiState.activeCategory != "CHANNEL") {
                 // 1. Header Pencarian (Ramping untuk Mobile, D-Pad besar untuk TV)
@@ -1373,6 +1397,12 @@ fun TvYoutubeScreen(
                                         onOpenMenu = { menuItemForCard = shortItem }
                                     )
                                 }
+
+                                if (uiState.isLoadingMore) {
+                                    item(key = "shorts_load_more", span = { GridItemSpan(maxLineSpan) }) {
+                                        LoadMoreFooter()
+                                    }
+                                }
                             }
                         }
                         isCompactMobile -> {
@@ -1432,6 +1462,12 @@ fun TvYoutubeScreen(
                                         onClick = { playYoutubeItem(item, displayedResults) },
                                         onOpenMenu = { menuItemForCard = item }
                                     )
+                                }
+
+                                if (uiState.isLoadingMore) {
+                                    item(key = "mob_load_more") {
+                                        LoadMoreFooter()
+                                    }
                                 }
                             }
                         }
@@ -1506,6 +1542,12 @@ fun TvYoutubeScreen(
                                         onClick = { playYoutubeItem(item, displayedResults) },
                                         onOpenMenu = { menuItemForCard = item }
                                     )
+                                }
+
+                                if (uiState.isLoadingMore) {
+                                    item(key = "grid_load_more", span = { GridItemSpan(maxLineSpan) }) {
+                                        LoadMoreFooter()
+                                    }
                                 }
                             }
                         }
@@ -2336,6 +2378,29 @@ private fun InlineShortsShelf(
     }
 }
 
+@Composable
+private fun LoadMoreFooter() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 18.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp),
+            strokeWidth = 2.5.dp
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = "Memuat video lain…",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MobileYoutubeFeedItem(
@@ -2438,7 +2503,8 @@ private fun MobileYoutubeFeedItem(
                     lineHeight = 20.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.height(40.dp)
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 val meta = buildString {
@@ -2446,6 +2512,10 @@ private fun MobileYoutubeFeedItem(
                     if (item.viewCountText.isNotBlank()) {
                         append(" • ")
                         append(item.viewCountText)
+                    }
+                    if (item.publishedText.isNotBlank()) {
+                        append(" • ")
+                        append(item.publishedText)
                     }
                 }
                 Text(
@@ -2578,6 +2648,15 @@ private fun YoutubeShortCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (item.publishedText.isNotBlank()) {
+                    Text(
+                        text = item.publishedText,
+                        color = Color(0xFFD0D0D0),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -2595,6 +2674,7 @@ private fun TvYoutubeVideoCard(
     val coroutineScope = rememberCoroutineScope()
     var longPressJob by remember { mutableStateOf<Job?>(null) }
     var longPressTriggered by remember { mutableStateOf(false) }
+    var isCardFocused by remember { mutableStateOf(false) }
     val isLive = item.durationText.equals("LIVE", ignoreCase = true)
 
     DisposableEffect(Unit) {
@@ -2603,9 +2683,19 @@ private fun TvYoutubeVideoCard(
         }
     }
 
+    // Kartu aktif memakai inversi warna tema: di tema gelap bg putih/teks hitam,
+    // di tema terang bg hitam/teks putih.
+    val scheme = MaterialTheme.colorScheme
+    val cardContainerColor = if (isCardFocused) scheme.onSurface else scheme.surfaceContainer
+    val cardTitleColor = if (isCardFocused) scheme.surface else scheme.onSurface
+    val cardMetaColor = if (isCardFocused) scheme.surface.copy(alpha = 0.68f) else scheme.onSurfaceVariant
+
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(
+            containerColor = cardContainerColor,
+            contentColor = cardTitleColor
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .dpadFocusable(
@@ -2654,6 +2744,7 @@ private fun TvYoutubeVideoCard(
                 false
             }
             .onFocusChanged { focusState ->
+                isCardFocused = focusState.isFocused
                 if (!focusState.isFocused) {
                     longPressJob?.cancel()
                     longPressJob = null
@@ -2717,14 +2808,18 @@ private fun TvYoutubeVideoCard(
                 verticalAlignment = Alignment.Top
             ) {
                 Column(modifier = Modifier.weight(1f)) {
+                    // Tinggi judul dikunci 2 baris agar semua kartu di row yang
+                    // sama tingginya, baik judulnya 1 maupun 2 baris.
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.SemiBold
+                            color = cardTitleColor,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 20.sp
                         ),
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.height(40.dp)
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     val subText = buildString {
@@ -2737,11 +2832,27 @@ private fun TvYoutubeVideoCard(
                     Text(
                         text = subText,
                         style = MaterialTheme.typography.bodySmall.copy(
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp
+                            color = cardMetaColor,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.height(16.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    // Baris tanggal posting selalu dirender (kosong bila tidak ada)
+                    // agar tinggi info kartu konsisten antar video.
+                    Text(
+                        text = item.publishedText,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = cardMetaColor,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.height(16.dp)
                     )
                 }
 
@@ -2753,7 +2864,7 @@ private fun TvYoutubeVideoCard(
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = "Menu Video",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = cardMetaColor,
                             modifier = Modifier.size(18.dp)
                         )
                     }

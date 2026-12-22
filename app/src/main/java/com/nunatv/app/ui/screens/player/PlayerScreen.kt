@@ -948,6 +948,317 @@ fun PlayerScreen(
                 val playBtnSize = if (isMobileSplitView) 52.dp else if (isCompact) 58.dp else 70.dp
                 val centerGap = if (isMobileSplitView) 12.dp else if (isCompact) 14.dp else 24.dp
 
+                if (isTv) {
+                    // TV Top Bar: glassmorphic white pills matching reference design
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 32.dp, vertical = 24.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Left Pill: • Nuna TV • Sedang Diputar
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.94f),
+                            shadowElevation = 6.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                )
+                                Text(
+                                    text = "Nuna TV",
+                                    color = Color(0xFF111827),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "•",
+                                    color = Color(0xFF6B7280),
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = if (isPlaying) "Sedang Diputar" else "Dijeda",
+                                    color = Color(0xFF374151),
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+
+                        // Right Pills: Settings circle + Quality badge pill
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                onClick = {
+                                    showControls = false
+                                    showTopMenu = true
+                                },
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.94f),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .dpadFocusable(
+                                        shape = CircleShape,
+                                        onClick = {
+                                            showControls = false
+                                            showTopMenu = true
+                                        }
+                                    )
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = "Pengaturan",
+                                        tint = Color(0xFF111827),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.94f),
+                                shadowElevation = 4.dp
+                            ) {
+                                Text(
+                                    text = currentVideo.resolution.ifBlank { "HD" },
+                                    color = Color(0xFF111827),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // TV Bottom Overlay: Title + Subtitle/Timestamp + Sleek Progress Bar + Transport + Hints
+                    val tvMaxRange = durationMs.toFloat().coerceAtLeast(1f)
+                    val tvSliderPos = (if (isSeeking) seekPositionMs else currentPositionMs).toFloat().coerceIn(0f, tvMaxRange)
+                    val tvProgress = (tvSliderPos / tvMaxRange).coerceIn(0f, 1f)
+                    val tvBuffered = (bufferedPositionMs.toFloat() / tvMaxRange).coerceIn(0f, 1f)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .padding(start = 32.dp, end = 32.dp, bottom = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = currentVideo.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 26.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val tvSubtitle = buildString {
+                                    if (isLiveStream) append("LIVE • ")
+                                    if (currentVideo.author.isNotBlank()) {
+                                        append(currentVideo.author)
+                                        append(" • ")
+                                    }
+                                    append(currentVideo.resolution.ifBlank { "HD" })
+                                    append(" • ")
+                                    append(currentVideo.category)
+                                }
+                                Text(
+                                    text = tvSubtitle,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "${formatTimeMs(if (isSeeking) seekPositionMs else currentPositionMs)} / ${formatTimeMs(durationMs)}",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        // Sleek 6dp rounded progress bar (no tall vertical line thumb)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color.White.copy(alpha = 0.25f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(tvBuffered)
+                                    .fillMaxHeight()
+                                    .background(Color.White.copy(alpha = 0.42f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(tvProgress)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = !showTopMenu,
+                            enter = fadeIn(tween(180)) + expandVertically(),
+                            exit = fadeOut(tween(140)) + shrinkVertically()
+                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Centered Transport Buttons below progress bar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (hasTrackSwitch && prevVideo != null) {
+                                Surface(
+                                    onClick = { onVideoChange(prevVideo) },
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .dpadFocusable(shape = CircleShape, onClick = { onVideoChange(prevVideo) })
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.SkipPrevious,
+                                            contentDescription = "Sebelumnya",
+                                            tint = Color(0xFF111827),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    MediaPlaybackManager.seekBy(-10000L)
+                                    interactionTick++
+                                },
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.94f),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .dpadFocusable(shape = CircleShape, onClick = {
+                                        MediaPlaybackManager.seekBy(-10000L)
+                                        interactionTick++
+                                    })
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Replay10,
+                                        contentDescription = "Mundur 10 Detik",
+                                        tint = Color(0xFF111827),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    MediaPlaybackManager.togglePlayPause()
+                                    interactionTick++
+                                },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .size(62.dp)
+                                    .dpadFocusable(shape = CircleShape, onClick = {
+                                        MediaPlaybackManager.togglePlayPause()
+                                        interactionTick++
+                                    })
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = if (isPlaying) "Pause" else "Play",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    MediaPlaybackManager.seekBy(10000L)
+                                    interactionTick++
+                                },
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.94f),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .dpadFocusable(shape = CircleShape, onClick = {
+                                        MediaPlaybackManager.seekBy(10000L)
+                                        interactionTick++
+                                    })
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Forward10,
+                                        contentDescription = "Maju 10 Detik",
+                                        tint = Color(0xFF111827),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            if (hasTrackSwitch && nextVideo != null) {
+                                Surface(
+                                    onClick = { onVideoChange(nextVideo) },
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .dpadFocusable(shape = CircleShape, onClick = { onVideoChange(nextVideo) })
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.SkipNext,
+                                            contentDescription = "Berikutnya",
+                                            tint = Color(0xFF111827),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Subtle hint line below transport buttons
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "⌃ Tekan Atas untuk setting   •   ⌄ Tekan Bawah untuk rekomendasi",
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 12.sp
+                            )
+                        }
+                        }
+                        }
+                    }
+                } else {
                 // Top Bar: Baris 1 selalu Back + Judul + Perkecil/Popup (Mobile); Pills reflow ke Baris 2 di layar sempit
                 Column(
                     modifier = Modifier
@@ -1100,7 +1411,10 @@ fun PlayerScreen(
                             onClick = { onVideoChange(prevVideo) },
                             modifier = Modifier
                                 .size(sideBtnSize)
-                                .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                .background(
+                                    if (isTv) Color.White.copy(alpha = 0.94f) else Color.Black.copy(alpha = 0.45f),
+                                    CircleShape
+                                )
                                 .dpadFocusable(
                                     shape = CircleShape,
                                     onClick = { onVideoChange(prevVideo) }
@@ -1109,7 +1423,7 @@ fun PlayerScreen(
                             Icon(
                                 imageVector = Icons.Default.SkipPrevious,
                                 contentDescription = "Video Sebelumnya",
-                                tint = Color.White,
+                                tint = if (isTv) Color(0xFF111827) else Color.White,
                                 modifier = Modifier.size(sideIconSize)
                             )
                         }
@@ -1124,7 +1438,10 @@ fun PlayerScreen(
                         },
                         modifier = Modifier
                             .size(sideBtnSize)
-                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                            .background(
+                                if (isTv) Color.White.copy(alpha = 0.94f) else Color.Black.copy(alpha = 0.45f),
+                                CircleShape
+                            )
                             .dpadFocusable(
                                 shape = CircleShape,
                                 onClick = {
@@ -1136,7 +1453,7 @@ fun PlayerScreen(
                         Icon(
                             imageVector = Icons.Default.Replay10,
                             contentDescription = "Mundur 10 Detik",
-                            tint = Color.White,
+                            tint = if (isTv) Color(0xFF111827) else Color.White,
                             modifier = Modifier.size(sideIconSize)
                         )
                     }
@@ -1177,7 +1494,10 @@ fun PlayerScreen(
                         },
                         modifier = Modifier
                             .size(sideBtnSize)
-                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                            .background(
+                                if (isTv) Color.White.copy(alpha = 0.94f) else Color.Black.copy(alpha = 0.45f),
+                                CircleShape
+                            )
                             .dpadFocusable(
                                 shape = CircleShape,
                                 onClick = {
@@ -1189,7 +1509,7 @@ fun PlayerScreen(
                         Icon(
                             imageVector = Icons.Default.Forward10,
                             contentDescription = "Maju 10 Detik",
-                            tint = Color.White,
+                            tint = if (isTv) Color(0xFF111827) else Color.White,
                             modifier = Modifier.size(sideIconSize)
                         )
                     }
@@ -1199,7 +1519,10 @@ fun PlayerScreen(
                             onClick = { onVideoChange(nextVideo) },
                             modifier = Modifier
                                 .size(sideBtnSize)
-                                .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                .background(
+                                    if (isTv) Color.White.copy(alpha = 0.94f) else Color.Black.copy(alpha = 0.45f),
+                                    CircleShape
+                                )
                                 .dpadFocusable(
                                     shape = CircleShape,
                                     onClick = { onVideoChange(nextVideo) }
@@ -1208,7 +1531,7 @@ fun PlayerScreen(
                             Icon(
                                 imageVector = Icons.Default.SkipNext,
                                 contentDescription = "Video Berikutnya",
-                                tint = Color.White,
+                                tint = if (isTv) Color(0xFF111827) else Color.White,
                                 modifier = Modifier.size(sideIconSize)
                             )
                         }
@@ -1364,15 +1687,15 @@ fun PlayerScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = if (isMobileSplitView) 0.dp else 8.dp)
-                                        .height(if (isMobileSplitView) 3.dp else 4.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(Color.White.copy(alpha = 0.18f))
+                                        .height(if (isMobileSplitView) 3.dp else (if (isTv) 6.dp else 4.dp))
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(Color.White.copy(alpha = if (isTv) 0.28f else 0.18f))
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth(bufferedFraction)
                                             .fillMaxHeight()
-                                            .background(Color.White.copy(alpha = 0.42f))
+                                            .background(Color.White.copy(alpha = if (isTv) 0.50f else 0.42f))
                                     )
                                 }
                                 Slider(
@@ -1413,6 +1736,7 @@ fun PlayerScreen(
                         controlRow()
                         seekbarSlider()
                     }
+                }
                 }
             }
         }
@@ -1940,6 +2264,165 @@ fun PlayerScreen(
                 }
             }
 
+            if (isTv) {
+                // TV Glassmorphic "Pengaturan Pemutar" panel matching reference design
+                Surface(
+                    color = Color(0xF5F6F8FB),
+                    shape = RoundedCornerShape(24.dp),
+                    shadowElevation = 16.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 32.dp, vertical = 20.dp)
+                        .focusGroup()
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
+                                keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK
+                            ) {
+                                showTopMenu = false
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                ) {
+                    var showResChoices by remember { mutableStateOf(false) }
+                    val boostActive = audioBoostLevel != AudioBoostLevel.OFF
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Pengaturan Pemutar",
+                                    color = Color(0xFF111827),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp
+                                )
+                            }
+                            Text(
+                                text = "⌄ Tekan Bawah untuk kembali",
+                                color = Color(0xFF6B7280),
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            TvSettingsTile(
+                                icon = Icons.Default.Settings,
+                                label = "Resolusi",
+                                value = activeResLabel.ifBlank { "Auto" },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(topMenuChannelFocusRequester),
+                                onClick = { showResChoices = !showResChoices }
+                            )
+                            TvSettingsTile(
+                                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                label = "Audio Boost",
+                                value = if (!boostActive) "Normal" else audioBoostLevel.shortLabel,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    val all = AudioBoostLevel.entries
+                                    val next = all[(all.indexOf(audioBoostLevel) + 1) % all.size]
+                                    onAudioBoostChange?.invoke(next)
+                                }
+                            )
+                            TvSettingsTile(
+                                icon = Icons.Default.Tune,
+                                label = "Filter Gambar",
+                                value = projectorVideoMode.label,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    val all = ProjectorVideoMode.entries
+                                    val next = all[(all.indexOf(projectorVideoMode) + 1) % all.size]
+                                    onProjectorVideoModeChange?.invoke(next)
+                                }
+                            )
+                        }
+
+                        if (showResChoices) {
+                            if (hasQualityOptions) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    items(streamQualityOptions) { option ->
+                                        val isActive = option.height == activeStreamQuality?.height &&
+                                            option.label == activeStreamQuality?.label
+                                        TvResolutionChip(
+                                            label = option.label,
+                                            selected = isActive,
+                                            onClick = {
+                                                MediaPlaybackManager.selectStreamQuality(option)
+                                                showResChoices = false
+                                            }
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "Hanya resolusi ${activeResLabel.ifBlank { "saat ini" }} yang tersedia untuk video ini.",
+                                    color = Color(0xFF475569),
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            val isDownloaded = !isRemoteStream || !currentVideo.localFilePath.startsWith("http")
+                            TvSettingsTile(
+                                icon = if (isDownloaded) Icons.Default.Check else Icons.Default.Download,
+                                label = "Unduhan",
+                                value = if (isDownloaded) "Tersimpan" else "Download",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (!isDownloaded && isRemoteStream) {
+                                        onTriggerDownload?.invoke()
+                                    }
+                                    showTopMenu = false
+                                }
+                            )
+                            TvSettingsTile(
+                                icon = Icons.Default.Autorenew,
+                                label = "Autoplay",
+                                value = if (isAutoplayEnabled) "Aktif" else "Nonaktif",
+                                badge = if (isAutoplayEnabled) "ON" else "OFF",
+                                modifier = Modifier.weight(1f),
+                                onClick = { MediaPlaybackManager.setAutoplayEnabled(!isAutoplayEnabled) }
+                            )
+                            TvSettingsTile(
+                                icon = Icons.Default.Close,
+                                label = "Tutup Menu",
+                                value = "Kembali ke video",
+                                modifier = Modifier.weight(1f),
+                                onClick = { showTopMenu = false }
+                            )
+                        }
+                    }
+                }
+            } else {
             Surface(
                 color = Color(0xF2161616),
                 shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
@@ -2224,6 +2707,7 @@ fun PlayerScreen(
                 }
             }
         }
+            }
     }
 
         if (isMobileSplitView) {
@@ -2708,6 +3192,136 @@ private fun PlayerTopActionPill(
                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvSettingsTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String,
+    badge: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(16.dp)
+    val bgColor = if (isFocused) Color(0xFF1A202C) else Color.White
+    val borderColor = if (isFocused) MaterialTheme.colorScheme.primary else Color(0xFFE2E8F0)
+    val borderWidth = if (isFocused) 2.dp else 1.dp
+    val titleColor = if (isFocused) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val valueColor = if (isFocused) Color.White else Color(0xFF111827)
+    val iconBg = if (isFocused) MaterialTheme.colorScheme.primary else Color(0xFFEEF2F7)
+    val iconTint = if (isFocused) MaterialTheme.colorScheme.onPrimary else Color(0xFF334155)
+
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = bgColor,
+        border = BorderStroke(borderWidth, borderColor),
+        shadowElevation = if (isFocused) 6.dp else 2.dp,
+        modifier = modifier
+            .onFocusChanged { isFocused = it.isFocused }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(iconBg, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    color = titleColor,
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
+                Text(
+                    text = value,
+                    color = valueColor,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!badge.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (badge == "ON") MaterialTheme.colorScheme.primary else Color(0xFFE2E8F0)
+                ) {
+                    Text(
+                        text = badge,
+                        color = if (badge == "ON") MaterialTheme.colorScheme.onPrimary else Color(0xFF475569),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvResolutionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    val bgColor = when {
+        selected -> Color(0xFF1A202C)
+        isFocused -> Color(0xFFE2E8F0)
+        else -> Color.White
+    }
+    val borderColor = when {
+        isFocused -> MaterialTheme.colorScheme.primary
+        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+        else -> Color(0xFFE2E8F0)
+    }
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = bgColor,
+        border = BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor),
+        modifier = Modifier.onFocusChanged { isFocused = it.isFocused }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Text(
+                text = label,
+                color = if (selected) Color.White else Color(0xFF111827),
+                fontSize = 12.sp,
+                fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.Medium
             )
         }
     }

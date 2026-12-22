@@ -8,6 +8,7 @@ import android.media.MediaMuxer
 import android.util.Log
 import com.nunatv.app.util.DebugLogStore
 import com.nunatv.app.util.StorageUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -1042,6 +1043,11 @@ object YoutubeDlManager {
         preferredHeight: Int,
         isAudioOnly: Boolean,
         destDirectory: File,
+        // Transcode "Sedang Hemat": bila transcodeHeight > 0, file hasil unduh/mux
+        // di-encode ulang ke tinggi & bitrate ini sebelum disimpan final.
+        targetVideoBitrateKbps: Int = 0,
+        targetAudioBitrateKbps: Int = 0,
+        transcodeHeight: Int = 0,
         onProgress: (progress: Float, etaInSeconds: Long, stage: String) -> Unit
     ): File? = withContext(Dispatchers.IO) {
         val targetUrl = cleanUrl(videoUrl)
@@ -1104,15 +1110,20 @@ object YoutubeDlManager {
 
             if (aUrl.isNullOrBlank()) {
                 // Stream muxed tunggal — download langsung tanpa muxing
+                val ecoCap = if (transcodeHeight > 0 && targetVideoBitrateKbps > 0) 90f else 99f
                 val ok = downloadBoundedToFile(vUrl, userAgent, tempVideo) { pct ->
-                    onProgress(pct.coerceIn(0f, 99f), 0L, "Video (${pct.toInt()}%)")
+                    onProgress(pct.coerceIn(0f, ecoCap), 0L, "Video (${pct.toInt()}%)")
                 }
                 if (!ok) {
                     tempVideo.delete()
                     return@withContext null
                 }
-                if (outFile.exists()) outFile.delete()
-                return@withContext if (tempVideo.renameTo(outFile)) outFile else null
+                val finished = finalizeMp4Download(
+                    context, tempVideo, outFile,
+                    targetVideoBitrateKbps, targetAudioBitrateKbps, transcodeHeight, onProgress
+                )
+                if (finished != null) onProgress(100f, 0L, "Selesai")
+                return@withContext finished
             }
 
             // Split adaptive: download video & audio secara paralel
@@ -1145,9 +1156,17 @@ object YoutubeDlManager {
                 return@withContext null
             }
 
-            onProgress(94f, 0L, "Menggabungkan...")
+            val needsEco = transcodeHeight > 0 && targetVideoBitrateKbps > 0
+            onProgress(90f, 0L, "Menggabungkan...")
             val tempMuxed = File(destDirectory, "$safeTitle-[$videoId].mux.mp4.part")
-            val muxOk = muxVideoAndAudioMp4(tempVideo, tempAudio, tempMuxed)
+            // Muxing dipetakan ke rentang 90→95 (preset biasa) atau 90→92
+            // (Sedang Hemat, dilanjutkan transcode 92–99) berdasarkan byte
+            // yang sudah disalin, agar kartu unduhan tidak terlihat stuck.
+            val muxEndPct = if (needsEco) 92f else 95f
+            val muxOk = muxVideoAndAudioMp4(tempVideo, tempAudio, tempMuxed) { fraction ->
+                val muxPct = 90f + fraction.coerceIn(0f, 1f) * (muxEndPct - 90f)
+                onProgress(muxPct, 0L, "Menggabungkan... (${muxPct.toInt()}%)")
+            }
             tempVideo.delete()
             tempAudio.delete()
 
@@ -1155,13 +1174,12 @@ object YoutubeDlManager {
                 tempMuxed.delete()
                 return@withContext null
             }
-            if (outFile.exists()) outFile.delete()
-            if (!tempMuxed.renameTo(outFile)) {
-                tempMuxed.delete()
-                return@withContext null
-            }
+            val finished = finalizeMp4Download(
+                context, tempMuxed, outFile,
+                targetVideoBitrateKbps, targetAudioBitrateKbps, transcodeHeight, onProgress
+            ) ?: return@withContext null
             onProgress(100f, 0L, "Selesai")
-            outFile
+            finished
         } catch (e: kotlinx.coroutines.CancellationException) {
             tempVideo.delete()
             tempAudio.delete()
@@ -1172,6 +1190,68 @@ object YoutubeDlManager {
             tempAudio.delete()
             null
         }
+    }
+
+    /**
+     * Menyelesaikan file MP4 sumber (hasil muxing/download) menjadi file final:
+     * bila preset meminta transcode (Sedang Hemat), file di-encode ulang ke
+     * tinggi/bitrate target lewat [EcoTranscoder]; bila transcode gagal di
+     * perangkat ini, unduhan tetap disimpan apa adanya (fallback) agar tidak
+     * gagal total. File sumber selalu dibersihkan di semua jalur sukses.
+     */
+    private suspend fun finalizeMp4Download(
+        context: Context,
+        sourceFile: File,
+        outFile: File,
+        targetVideoBitrateKbps: Int,
+        targetAudioBitrateKbps: Int,
+        transcodeHeight: Int,
+        onProgress: (progress: Float, etaInSeconds: Long, stage: String) -> Unit
+    ): File? {
+        if (transcodeHeight > 0 && targetVideoBitrateKbps > 0) {
+            onProgress(92f, 0L, "Memampatkan ke ${transcodeHeight}p (ukuran setara Rendah)...")
+            val ok = try {
+                EcoTranscoder.transcode(
+                    context = context,
+                    input = sourceFile,
+                    output = outFile,
+                    targetHeight = transcodeHeight,
+                    videoBitrateKbps = targetVideoBitrateKbps,
+                    audioBitrateKbps = targetAudioBitrateKbps
+                ) { pct ->
+                    onProgress(
+                        92f + pct * 7f, 0L,
+                        "Memampatkan ke ${transcodeHeight}p... (${(pct * 100).toInt()}%)"
+                    )
+                }
+            } catch (e: CancellationException) {
+                // Output transcode yang parsial memakai nama file final (.mp4,
+                // bukan .part) sehingga tidak akan terhapus oleh
+                // cleanupPartialFiles — buang sekarang agar tidak tertinggal yatim.
+                if (outFile.exists()) outFile.delete()
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Transcode Sedang Hemat gagal: ${e.message}", e)
+                false
+            }
+            if (ok && outFile.exists() && outFile.length() > 0L) {
+                sourceFile.delete()
+                return outFile
+            }
+            // Fallback: pertahankan file sumber agar unduhan tidak gagal total.
+            Log.w(TAG, "Transcode Sedang Hemat gagal untuk ${sourceFile.name}, menyimpan file sumber apa adanya.")
+            DebugLogStore.d(TAG, "Transcode Sedang Hemat gagal, fallback ke file sumber ${sourceFile.name}")
+            if (outFile.exists()) outFile.delete()
+        }
+        if (outFile.exists()) outFile.delete()
+        val moved = sourceFile.renameTo(outFile) || try {
+            sourceFile.copyTo(outFile, overwrite = true)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        sourceFile.delete()
+        return if (moved && outFile.exists() && outFile.length() > 0L) outFile else null
     }
 
     private fun sanitizeFileTitle(raw: String): String {
@@ -1302,7 +1382,12 @@ object YoutubeDlManager {
      * Menggabungkan file video MP4 (H.264/AVC) dan audio M4A (AAC) menjadi satu MP4
      * secara native tanpa menjalankan subprocess FFmpeg.
      */
-    private fun muxVideoAndAudioMp4(videoFile: File, audioFile: File, outputFile: File): Boolean {
+    private fun muxVideoAndAudioMp4(
+        videoFile: File,
+        audioFile: File,
+        outputFile: File,
+        onProgress: (fraction: Float) -> Unit = {}
+    ): Boolean {
         val videoExtractor = MediaExtractor()
         val audioExtractor = MediaExtractor()
         var muxer: MediaMuxer? = null
@@ -1355,14 +1440,33 @@ object YoutubeDlManager {
             val buffer = ByteBuffer.allocate(2 * 1024 * 1024)
             val bufferInfo = MediaCodec.BufferInfo()
 
+            // Progres muxing berdasarkan byte yang sudah disalin; hanya
+            // dilaporkan saat persen bulat berubah agar tidak membanjiri
+            // update DB Room/notifikasi dari loop penyalinan sample.
+            val totalBytes = videoFile.length() + audioFile.length()
+            var copiedBytes = 0L
+            var lastReportedPct = -1
+            fun reportMuxProgress() {
+                if (totalBytes <= 0L) return
+                val fraction = (copiedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                val pctInt = (fraction * 100f).toInt()
+                if (pctInt != lastReportedPct) {
+                    lastReportedPct = pctInt
+                    onProgress(fraction)
+                }
+            }
+
             videoExtractor.selectTrack(videoTrackIndex)
             while (true) {
                 bufferInfo.offset = 0
                 bufferInfo.size = videoExtractor.readSampleData(buffer, 0)
                 if (bufferInfo.size < 0) break
+                val sampleSize = bufferInfo.size
                 bufferInfo.presentationTimeUs = videoExtractor.sampleTime
                 bufferInfo.flags = videoExtractor.sampleFlags
                 muxer.writeSampleData(muxVideoTrack, buffer, bufferInfo)
+                copiedBytes += sampleSize.toLong()
+                reportMuxProgress()
                 videoExtractor.advance()
             }
 
@@ -1371,12 +1475,16 @@ object YoutubeDlManager {
                 bufferInfo.offset = 0
                 bufferInfo.size = audioExtractor.readSampleData(buffer, 0)
                 if (bufferInfo.size < 0) break
+                val sampleSize = bufferInfo.size
                 bufferInfo.presentationTimeUs = audioExtractor.sampleTime
                 bufferInfo.flags = audioExtractor.sampleFlags
                 muxer.writeSampleData(muxAudioTrack, buffer, bufferInfo)
+                copiedBytes += sampleSize.toLong()
+                reportMuxProgress()
                 audioExtractor.advance()
             }
 
+            onProgress(1f)
             true
         } catch (e: Throwable) {
             Log.w(TAG, "MediaMuxer gagal: ${e.message}")

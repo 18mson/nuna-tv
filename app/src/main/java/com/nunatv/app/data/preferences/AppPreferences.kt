@@ -22,7 +22,12 @@ enum class VideoResolution(
     val description: String,
     val formatSpec: String,
     val preferredHeight: Int,
-    val isDetail: Boolean = false
+    val isDetail: Boolean = false,
+    // Target bitrate hasil transcode (kbps); 0 = tanpa transcode, stream diunduh apa adanya.
+    val targetVideoBitrateKbps: Int = 0,
+    val targetAudioBitrateKbps: Int = 0,
+    // Tinggi hasil transcode; 0 = tanpa transcode.
+    val transcodeHeight: Int = 0
 ) {
     // Mode Default / Sederhana (Kategori)
     AUDIO(
@@ -45,6 +50,19 @@ enum class VideoResolution(
         formatSpec = "bestvideo[height<=720][height>=480]+bestaudio/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
         preferredHeight = 720,
         isDetail = false
+    ),
+    // Tiket Sedang diunduh pada 480p lalu di-encode ulang dengan bitrate yang
+    // dikunci setara Rendah (+ audio 64 kbps), sehingga ukuran file akhir
+    // mendekati ukuran Rendah untuk durasi yang sama.
+    MEDIUM_ECO(
+        label = "Sedang Hemat",
+        description = "480p, ukuran file setara Rendah (bitrate dikunci)",
+        formatSpec = "bestvideo[height<=480]+bestaudio/best[height<=480]/best",
+        preferredHeight = 480,
+        isDetail = false,
+        targetVideoBitrateKbps = 400,
+        targetAudioBitrateKbps = 64,
+        transcodeHeight = 480
     ),
     HIGH(
         label = "Tinggi",
@@ -98,8 +116,10 @@ enum class VideoResolution(
         isDetail = true
     );
 
+    val requiresTranscode: Boolean get() = transcodeHeight > 0 && targetVideoBitrateKbps > 0
+
     companion object {
-        val DEFAULT_TIERS = listOf(HIGH, MEDIUM, LOW, AUDIO)
+        val DEFAULT_TIERS = listOf(HIGH, MEDIUM, MEDIUM_ECO, LOW, AUDIO)
         val DETAILED_TIERS = listOf(RES_1080P, RES_720P, RES_480P, RES_360P, RES_240P, AUDIO_ONLY)
 
         fun fromLabel(label: String): VideoResolution {

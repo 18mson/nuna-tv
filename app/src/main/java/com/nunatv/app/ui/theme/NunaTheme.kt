@@ -90,26 +90,26 @@ fun buildNunaColorScheme(
             )
         } else {
             lightColorScheme(
-                primary = Color(0xFFD31926),
+                primary = Color(0xFFE11D48),
                 onPrimary = Color.White,
-                primaryContainer = Color(0xFFFFDAD9),
-                onPrimaryContainer = Color(0xFF410006),
-                secondary = Color(0xFF775657),
+                primaryContainer = Color(0xFFFFE4E8),
+                onPrimaryContainer = Color(0xFF4C0519),
+                secondary = Color(0xFF475569),
                 onSecondary = Color.White,
-                secondaryContainer = Color(0xFFFFECEC),
-                onSecondaryContainer = Color(0xFF2C1516),
-                background = Color(0xFFFFF8F8),
-                onBackground = Color(0xFF201A1A),
-                surface = Color(0xFFFFF8F8),
-                onSurface = Color(0xFF201A1A),
-                surfaceVariant = Color(0xFFF4E6E7),
-                onSurfaceVariant = Color(0xFF5C4E50),
+                secondaryContainer = Color(0xFFE6ECF3),
+                onSecondaryContainer = Color(0xFF1E293B),
+                background = Color(0xFFEEF2F7),
+                onBackground = Color(0xFF111827),
+                surface = Color(0xFFEEF2F7),
+                onSurface = Color(0xFF111827),
+                surfaceVariant = Color(0xFFE6ECF3),
+                onSurfaceVariant = Color(0xFF5B6678),
                 surfaceContainerLowest = Color.White,
-                surfaceContainerLow = Color(0xFFFDF2F2),
-                surfaceContainer = Color(0xFFF7E9EA),
-                surfaceContainerHigh = Color(0xFFF0DFE0),
-                outline = Color(0xFF917F81),
-                outlineVariant = Color(0xFFE0CECF)
+                surfaceContainerLow = Color(0xFFF6F8FB),
+                surfaceContainer = Color(0xFFF1F5F9),
+                surfaceContainerHigh = Color(0xFFE6ECF3),
+                outline = Color(0xFF94A3B8),
+                outlineVariant = Color(0xFFD7E0EA)
             )
         }
 

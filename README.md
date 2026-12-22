@@ -2,28 +2,28 @@
 
 Nuna TV adalah aplikasi pemutar YouTube dan pengelola video offline untuk Android TV maupun ponsel Android dalam satu basis kode Kotlin dan Jetpack Compose. Tampilan dan navigasi menyesuaikan perangkat secara otomatis, mendukung remote D-Pad di TV serta layar sentuh di ponsel tanpa login akun Google.
 
-## Unduh APK (v1.3.11)
+## Unduh APK (v1.3.13)
 
-APK release terbaru (`v1.3.11`, `versionCode = 15`) didistribusikan lewat **GitHub Releases** (bukan file biner APK di dalam repo). Cek daftar rilis di [GitHub Releases](https://github.com/18mson/nuna-tv/releases) dan metadata update in-app di [`releases/latest.json`](releases/latest.json). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
+APK release terbaru (`v1.3.13`, `versionCode = 17`) didistribusikan lewat **GitHub Releases** (bukan file biner APK di dalam repo). Cek daftar rilis di [GitHub Releases](https://github.com/18mson/nuna-tv/releases) dan metadata update in-app di [`releases/latest.json`](releases/latest.json). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
 
 | Target Perangkat | Arsitektur ABI | Ukuran (perkiraan) | Berkas APK |
 | :--- | :--- | :--- | :--- |
-| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | ~55 MB | [nuna-tv-v1.3.11-arm64-v8a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.11/nuna-tv-v1.3.11-arm64-v8a.apk) |
-| Android TV dan proyektor 32-bit | `armeabi-v7a` | ~49 MB | [nuna-tv-v1.3.11-armeabi-v7a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.11/nuna-tv-v1.3.11-armeabi-v7a.apk) |
+| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | ~3,9 MB | [nuna-tv-v1.3.13-arm64-v8a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.13/nuna-tv-v1.3.13-arm64-v8a.apk) |
+| Android TV dan proyektor 32-bit | `armeabi-v7a` | ~3,9 MB | [nuna-tv-v1.3.13-armeabi-v7a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.13/nuna-tv-v1.3.13-armeabi-v7a.apk) |
 
 Contoh pemasangan melalui ADB (setelah APK diunduh):
 
 ```bash
 # Untuk ponsel Android (arm64-v8a)
-adb install -r nuna-tv-v1.3.11-arm64-v8a.apk
+adb install -r nuna-tv-v1.3.13-arm64-v8a.apk
 
 # Untuk Android TV / proyektor (armeabi-v7a)
-adb -s <IP_TV>:5555 install -r nuna-tv-v1.3.11-armeabi-v7a.apk
+adb -s <IP_TV>:5555 install -r nuna-tv-v1.3.13-armeabi-v7a.apk
 ```
 
-Catatan build: rilis `v1.3.4` sampai `v1.3.11` ditandatangani dengan **debug signing** agar kompatibel untuk update langsung (tanpa uninstall) dari rilis sebelumnya. Konfigurasi `keystore.properties` tetap disiapkan untuk migrasi ke release keystore tetap di rilis berikutnya (migrasi key akan butuh strategi uninstall/reinstall).
+Catatan build: rilis `v1.3.4` sampai `v1.3.13` ditandatangani dengan **debug signing** agar kompatibel untuk update langsung (tanpa uninstall) dari rilis sebelumnya. Konfigurasi `keystore.properties` tetap disiapkan untuk migrasi ke release keystore tetap di rilis berikutnya (migrasi key akan butuh strategi uninstall/reinstall).
 
-Catatan ukuran: APK v1.3.11 saat ini ~55 MB (`arm64-v8a`) / ~49 MB (`armeabi-v7a`) karena paket native `youtubedl-android` + FFmpeg. Untuk distribusi, unggah APK sebagai aset GitHub Release dan gunakan `releases/latest.json` untuk in-app update.
+Catatan ukuran: APK v1.3.13 saat ini ~3,9 MB per ABI karena migrasi ke jalur cepat murni Kotlin tanpa `youtubedl-android`/FFmpeg (transcode Sedang Hemat memakai Media3 Transformer). Untuk distribusi, unggah APK sebagai aset GitHub Release dan gunakan `releases/latest.json` untuk in-app update.
 
 ## Fitur Utama
 
@@ -53,6 +53,7 @@ Catatan ukuran: APK v1.3.11 saat ini ~55 MB (`arm64-v8a`) / ~49 MB (`armeabi-v7a
 - **Tingkatan Resolusi Unduhan Adaptif**:
   - **Tinggi**: 1080p - 2K (memilih kualitas terbaik yang tersedia).
   - **Sedang**: 720p - 480p (keseimbangan kualitas dan ukuran).
+  - **Sedang Hemat**: 480p dengan bitrate video dikunci 400 kbps + audio 64 kbps (transcode Media3 setelah unduhan selesai), sehingga ukuran file akhir setara Rendah untuk durasi yang sama; bila transcode gagal di perangkat, file sumber tetap disimpan apa adanya.
   - **Rendah**: 360p - 240p (hemat kuota dan memori).
   - **Audio Saja**: mengekstrak format audio terbaik (M4A/MP3).
 - **Hidden Setting (Easter Egg)**: Ketuk 5x pada opsi resolusi unduhan untuk beralih antara tingkatan adaptif dan rincian angka resolusi manual (1080p, 720p, 480p, 360p, 240p, Audio), dan ketuk 5x lagi untuk kembali.

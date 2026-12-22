@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -78,7 +79,110 @@ fun AdaptiveScaffold(
         return
     }
 
-    if (useSideNav) {
+    if (isTv) {
+        // Compact TV Rail khusus tampilan TV (mengikuti aksen warna yang dipilih)
+        val colorScheme = MaterialTheme.colorScheme
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colorScheme.background)
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(96.dp)
+                    .fillMaxHeight()
+                    .background(colorScheme.surfaceContainerLowest)
+                    .focusGroup()
+                    .padding(vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(32.dp)
+                ) {
+                    // Brand mark
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colorScheme.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LiveTv,
+                                contentDescription = "nuna-tv",
+                                tint = colorScheme.onPrimary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Text(
+                            text = "nuna-tv",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface
+                            ),
+                            maxLines = 1
+                        )
+                    }
+
+                    // Primary TV Navigation
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        navItems.forEach { screen ->
+                            TvRailNavItem(
+                                screen = screen,
+                                selected = currentRoute == screen.route,
+                                onClick = { onNavigate(screen) }
+                            )
+                        }
+                    }
+                }
+
+                // Bottom profile initial badge
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.surfaceContainerHigh)
+                        .border(2.dp, colorScheme.outlineVariant, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "N",
+                        color = colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                }
+            }
+
+            // Border kanan tipis
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(colorScheme.outlineVariant.copy(alpha = 0.4f))
+            )
+
+            Column(modifier = Modifier.weight(1f)) {
+                Box(modifier = Modifier.weight(1f)) {
+                    content()
+                }
+                miniPlayerContent()
+            }
+        }
+    } else if (useSideNav) {
         var isSidebarFocused by remember { mutableStateOf(false) }
 
         val sidebarWidth by animateDpAsState(
@@ -175,27 +279,26 @@ fun AdaptiveScaffold(
             }
         }
     } else {
-        // UI Layout HP / Touchscreen: Mini Player + M3 Expressive Floating Capsule Toolbar
-        // Pill navbar melayang di atas konten tanpa background (transparan)
+        // UI Layout HP / Touchscreen: Mini Player + Glassmorphic Floating Capsule Navbar
         val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
         val pillContainerColor = if (isDark) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
         } else {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f)
         }
         val pillBorderColor = if (isDark) {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
         } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            Color.White.copy(alpha = 0.85f)
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            // Konten utama memenuhi seluruh layar (Edge-to-Edge) sehingga mengalir bebas & tembus di bawah pill
+            // Konten utama memenuhi seluruh layar (Edge-to-Edge) sehingga mengalir bebas di bawah pill
             Box(modifier = Modifier.fillMaxSize()) {
                 content()
             }
 
-            // Floating MiniPlayer + Pill Navbar melayang di atas konten (sekitarnya 100% transparan)
+            // Floating MiniPlayer + Glassmorphic Pill Navbar (ikon + label)
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -218,35 +321,32 @@ fun AdaptiveScaffold(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(top = 4.dp, bottom = 12.dp),
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
                             shape = RoundedCornerShape(percent = 50),
                             color = pillContainerColor,
-                            shadowElevation = 8.dp,
+                            shadowElevation = 12.dp,
                             tonalElevation = 4.dp,
                             border = BorderStroke(1.dp, pillBorderColor)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 navItems.forEach { screen ->
                                     val selected = currentRoute == screen.route
                                     val targetBgColor = if (selected) {
-                                        if (isDark) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surfaceContainerLowest
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.18f else 0.10f)
                                     } else {
                                         Color.Transparent
                                     }
-                                    val targetIconColor = if (selected) {
-                                        if (isDark) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.primary
+                                    val targetContentColor = if (selected) {
+                                        MaterialTheme.colorScheme.primary
                                     } else {
-                                        if (isDark) MaterialTheme.colorScheme.onSurfaceVariant
-                                        else MaterialTheme.colorScheme.onPrimaryContainer
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                     }
 
                                     val animBgColor by animateColorAsState(
@@ -254,25 +354,33 @@ fun AdaptiveScaffold(
                                         animationSpec = tween(durationMillis = 200),
                                         label = "tab_bg_${screen.route}"
                                     )
-                                    val animIconColor by animateColorAsState(
-                                        targetValue = targetIconColor,
+                                    val animContentColor by animateColorAsState(
+                                        targetValue = targetContentColor,
                                         animationSpec = tween(durationMillis = 200),
-                                        label = "tab_icon_${screen.route}"
+                                        label = "tab_fg_${screen.route}"
                                     )
 
-                                    Box(
+                                    Column(
                                         modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
+                                            .clip(RoundedCornerShape(percent = 50))
                                             .background(animBgColor)
-                                            .clickable { onNavigate(screen) },
-                                        contentAlignment = Alignment.Center
+                                            .clickable { onNavigate(screen) }
+                                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Icon(
                                             imageVector = screen.icon,
                                             contentDescription = screen.title,
-                                            tint = animIconColor,
-                                            modifier = Modifier.size(24.dp)
+                                            tint = animContentColor,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Text(
+                                            text = screen.title,
+                                            color = animContentColor,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
                                         )
                                     }
                                 }
@@ -282,6 +390,62 @@ fun AdaptiveScaffold(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TvRailNavItem(
+    screen: Screen,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var isFocused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+
+    val containerColor = when {
+        selected -> colorScheme.primary.copy(alpha = 0.15f)
+        isFocused -> colorScheme.surfaceContainerHigh
+        else -> Color.Transparent
+    }
+    val contentColor = when {
+        selected -> colorScheme.primary
+        isFocused -> colorScheme.onSurface
+        else -> colorScheme.onSurfaceVariant
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(containerColor, shape)
+            .then(
+                if (isFocused) {
+                    Modifier.border(2.dp, colorScheme.primary, shape)
+                } else {
+                    Modifier
+                }
+            )
+            .onFocusChanged { isFocused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = screen.icon,
+            contentDescription = screen.title,
+            tint = contentColor,
+            modifier = Modifier.size(24.dp)
+        )
+        Text(
+            text = screen.title,
+            color = contentColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

@@ -280,7 +280,10 @@ class DownloadService : Service() {
             title = title,
             preferredHeight = if (isAudioOnly) 0 else resolution.preferredHeight,
             isAudioOnly = isAudioOnly,
-            destDirectory = destDir
+            destDirectory = destDir,
+            targetVideoBitrateKbps = resolution.targetVideoBitrateKbps,
+            targetAudioBitrateKbps = resolution.targetAudioBitrateKbps,
+            transcodeHeight = resolution.transcodeHeight
         ) { progress, _, stageDesc ->
             val progressInt = progress.toInt().coerceIn(0, 100)
             updateNotification("$title • $stageDesc", progressInt, indeterminate = progressInt <= 0 || progressInt >= 94)

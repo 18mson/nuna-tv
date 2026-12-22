@@ -34,8 +34,8 @@ android {
         applicationId = "com.nunatv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.3.12"
+        versionCode = 17
+        versionName = "1.3.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -167,6 +167,9 @@ dependencies {
     implementation(libs.androidx.media3.hls)
     implementation(libs.androidx.media3.dash)
     implementation(libs.androidx.media3.ui)
+    // Transcode unduhan "Sedang Hemat" (decode→scale→encode ulang), tanpa FFmpeg
+    implementation(libs.androidx.media3.transformer)
+    implementation(libs.androidx.media3.effect)
     implementation(libs.androidx.media.compat)
 
     // DataStore (Settings / Preferences)

@@ -299,6 +299,7 @@ fun SettingsScreen(
                         when (selectedRes) {
                             VideoResolution.AUDIO -> VideoResolution.AUDIO_ONLY
                             VideoResolution.LOW -> VideoResolution.RES_240P
+                            VideoResolution.MEDIUM_ECO -> VideoResolution.RES_480P
                             VideoResolution.MEDIUM -> VideoResolution.RES_720P
                             VideoResolution.HIGH -> VideoResolution.RES_1080P
                             else -> selectedRes

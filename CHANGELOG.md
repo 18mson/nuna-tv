@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.3.13] - 2026-12-22
+
+### Ditambahkan
+- **Preset unduhan Sedang Hemat**: Tingkatan baru di Pengaturan Resolusi Unduhan. Video diunduh pada 480p lalu di-encode ulang (Media3 Transformer, H.264+AAC) dengan bitrate video 400 kbps dan audio 64 kbps &mdash; setara preset Rendah &mdash; sehingga ukuran file akhir mendekati Rendah untuk durasi yang sama. Progres transcode tampil pada notifikasi/kartu unduhan ("Memampatkan ke 480p..."); bila transcode gagal di perangkat, file sumber tetap disimpan apa adanya.
+- **Progres muxing unduhan berjenjang**: Tahap penggabungan stream video+audio (MediaMuxer) kini melaporkan progres berdasarkan byte yang disalin (petakan ke 90&ndash;95%; 90&ndash;92% untuk Sedang Hemat sebelum transcode), sehingga kartu unduhan di TV tidak lagi terlihat stuck di 94%.
+
+### Diubah
+- **Redesain tampilan TV & ponsel**: Rail navigasi TV dengan aksen warna terpilih, navbar pill melayang kaca (glassmorphic) di ponsel, overlay pemutar TV baru (top bar, progress bar ramping, panel "Pengaturan Pemutar" dengan tile Resolusi/Audio Boost/Filter Gambar/Unduhan/Autoplay), penyelarasan palet warna tema terang, serta styling MiniPlayer dan dialog yang konsisten (`versionCode = 17`).
+
 ## [1.3.12] - 2026-12-22
 
 Migrasi penuh ke jalur cepat murni Kotlin (HTTP/1.1 + IPv4-first + login YouTube WebView + native `MediaMuxer`) dan penghapusan dependensi `youtubedl-android`/`FFmpeg` sehingga ukuran APK jauh lebih kecil dan penggunaan RAM lebih ringan (`versionCode = 16`).

@@ -298,14 +298,14 @@ fun HomeScreen(
                         Text(
                             text = "Belum ada video offline tersimpan",
                             style = MaterialTheme.typography.titleMedium.copy(
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold
                             )
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Video yang Anda unduh akan muncul di sini dan bisa diputar tanpa internet. Buka tab YouTube untuk menonton atau mengunduh video.",
-                            color = Color.Gray,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 14.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
@@ -567,7 +567,7 @@ fun HomeScreen(
         var newCategoryName by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddCategoryDialog = false },
-            title = { Text("Kelola Kategori", color = Color.White) },
+            title = { Text("Kelola Kategori", color = MaterialTheme.colorScheme.onSurface) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
@@ -666,7 +666,7 @@ fun HomeScreen(
 
         AlertDialog(
             onDismissRequest = { videoForOptions = null },
-            title = { Text("Opsi Video", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Opsi Video", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -676,7 +676,7 @@ fun HomeScreen(
                         text = targetVideo.title,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        color = Color.LightGray,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(4.dp))
@@ -790,14 +790,14 @@ fun HomeScreen(
 
         AlertDialog(
             onDismissRequest = { videoToEditCategory = null },
-            title = { Text("Atur Kategori Video", color = Color.White) },
+            title = { Text("Atur Kategori Video", color = MaterialTheme.colorScheme.onSurface) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = targetVideo.title,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = Color.Gray,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                     Text(

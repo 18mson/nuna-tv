@@ -18,6 +18,7 @@ import com.nunatv.app.data.preferences.AppPreferences
 import com.nunatv.app.data.preferences.VideoResolution
 import com.nunatv.app.util.CategoryDetector
 import com.nunatv.app.util.StorageUtils
+import okhttp3.Request
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -269,38 +270,81 @@ class DownloadService : Service() {
             status = DownloadStatus.DOWNLOADING
         )
 
-        // 3. Mulai Download — yt-dlp masih mengekstrak/memilih format di awal fase
-        // ini sebelum baris progres pertama muncul, jadi beri teks tahap yang jelas
-        // alih-alih diam di 0%.
-        updateNotification("Memilih format & memulai unduhan • $title", 0, indeterminate = true)
-        val result = YoutubeDlManager.downloadVideo(
+        // 3. Mulai Download — coba jalur cepat langsung (OkHttp HTTP/1.1 IPv4-pinned
+        //    + paralel video/audio + native MediaMuxer) sebelum fallback ke yt-dlp.
+        val isAudioOnly = resolution == VideoResolution.AUDIO || resolution == VideoResolution.AUDIO_ONLY
+        updateNotification("Mengunduh cepat • $title", 0, indeterminate = true)
+        val fastDownloadedFile = YoutubeDlManager.downloadVideoFast(
             context = applicationContext,
             videoUrl = targetUrl,
-            formatSpec = resolution.formatSpec,
+            title = title,
+            preferredHeight = if (isAudioOnly) 0 else resolution.preferredHeight,
+            isAudioOnly = isAudioOnly,
             destDirectory = destDir
-        ) { progress, etaInSeconds, _ ->
+        ) { progress, _, stageDesc ->
             val progressInt = progress.toInt().coerceIn(0, 100)
-            val stageDesc = when {
-                progressInt <= 0 -> "Memilih format..."
-                progressInt <= 50 -> "Video ($progressInt%)"
-                progressInt <= 90 -> "Audio ($progressInt%)"
-                else -> "Menggabungkan ($progressInt%)..."
-            }
-            updateNotification("$title • $stageDesc", progressInt, indeterminate = progressInt >= 95)
+            updateNotification("$title • $stageDesc", progressInt, indeterminate = progressInt <= 0 || progressInt >= 94)
             serviceScope.launch {
                 dao.updateProgress(recordId, progressInt, DownloadStatus.DOWNLOADING)
             }
         }
 
+        val result: Result<File> = if (fastDownloadedFile != null && fastDownloadedFile.exists()) {
+            Log.d(TAG, "Fast direct download selesai untuk $videoId: ${fastDownloadedFile.name} (${fastDownloadedFile.length()} bytes)")
+            Result.success(fastDownloadedFile)
+        } else {
+            cleanupPartialFiles(destDir, videoId)
+            val reason = YoutubeDlManager.lastResolveError?.takeIf { it.isNotBlank() }
+                ?: "Gagal mengunduh stream video langsung (format tidak didukung atau koneksi terputus)"
+            Result.failure(Exception(reason))
+        }
+
         // 4. Update Database Sesuai Hasil
         result.fold(
             onSuccess = { downloadedFile ->
+                var finalTitle = title
+                var finalUploader = uploader
+                var finalThumb = thumbnailUrl
+                var finalDuration = duration
+
+                // Jika metadata awal belum lengkap (mis. title masih fallback), ambil ulang dari
+                // cache resolve yang baru saja terisi oleh downloadVideoFast.
+                if (finalTitle.startsWith("YouTube Video (") || finalUploader.isBlank()) {
+                    val refreshed = try {
+                        YoutubeDlManager.getFastVideoInfo(applicationContext, targetUrl)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (refreshed != null) {
+                        if (refreshed.title.isNotBlank()) finalTitle = refreshed.title
+                        if (refreshed.uploader.isNotBlank()) finalUploader = refreshed.uploader
+                        if (refreshed.thumbnailUrl.isNotBlank()) finalThumb = refreshed.thumbnailUrl
+                        if (refreshed.durationSeconds > 0L) finalDuration = refreshed.durationSeconds
+                    }
+                }
+
+                // Simpan cover thumbnail ke file lokal agar tetap tampil saat offline.
+                val localCoverPath = downloadCoverThumbnail(finalThumb, destDir, videoId)
+                if (!localCoverPath.isNullOrBlank()) {
+                    finalThumb = localCoverPath
+                }
+
+                dao.updateMetadata(
+                    id = recordId,
+                    videoId = videoId,
+                    title = finalTitle,
+                    author = finalUploader,
+                    thumbnailUrl = finalThumb,
+                    durationSeconds = finalDuration,
+                    category = detectedCategory,
+                    status = DownloadStatus.DOWNLOADING
+                )
                 dao.markCompleted(
                     id = recordId,
                     filePath = downloadedFile.absolutePath,
                     fileSize = downloadedFile.length()
                 )
-                showCompletedNotification(title)
+                showCompletedNotification(finalTitle)
             },
             onFailure = { error ->
                 Log.e(TAG, "Download gagal: ${error.message}", error)
@@ -378,6 +422,24 @@ class DownloadService : Service() {
             .setAutoCancel(true)
             .build()
         notificationManager.notify(System.currentTimeMillis().toInt(), notification)
+    }
+
+    private fun downloadCoverThumbnail(url: String, destDir: File, videoId: String): String? {
+        if (url.isBlank() || !url.startsWith("http", ignoreCase = true) || videoId.isBlank()) return null
+        return try {
+            val coverFile = File(destDir, "$videoId.jpg")
+            val req = Request.Builder().url(url).get().build()
+            FastHttpClient.fastApiClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val bytes = resp.body?.bytes() ?: return null
+                if (bytes.isEmpty()) return null
+                coverFile.writeBytes(bytes)
+                coverFile.absolutePath
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Gagal mengunduh cover thumbnail: ${e.message}")
+            null
+        }
     }
 
     private fun cleanupPartialFiles(destDir: File, videoId: String) {

@@ -67,6 +67,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.screens.settings.YoutubeSignInActivity"
+            android:exported="false"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:theme="@style/Theme.NunaTV" />
+
         <!-- Foreground Service untuk Download Background -->
         <service
             android:name=".downloader.DownloadService"

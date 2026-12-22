@@ -34,8 +34,8 @@ android {
         applicationId = "com.nunatv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.3.11"
+        versionCode = 16
+        versionName = "1.3.12"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -106,11 +106,7 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            // WAJIB true: youtubedl-android membaca libpython/libffmpeg langsung dari
-            // ApplicationInfo.nativeLibraryDir. Dengan useLegacyPackaging = false,
-            // file .so tidak diekstrak ke direktori tersebut sehingga inisialisasi
-            // yt-dlp (jalur fallback pemutaran & download) gagal total.
-            useLegacyPackaging = true
+            useLegacyPackaging = false
         }
     }
 }
@@ -181,8 +177,4 @@ dependencies {
 
     // Coil (Image loading untuk thumbnail YouTube)
     implementation(libs.coil.compose)
-
-    // youtubedl-android (yt-dlp wrapper & FFmpeg)
-    implementation(libs.youtubedl.library)
-    implementation(libs.youtubedl.ffmpeg)
 }

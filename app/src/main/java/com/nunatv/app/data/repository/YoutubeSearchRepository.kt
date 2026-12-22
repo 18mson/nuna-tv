@@ -4,8 +4,6 @@ import android.content.Context
 import android.util.Log
 import com.nunatv.app.downloader.YoutubeDlManager
 import com.nunatv.app.ui.screens.youtube.ChannelDestination
-import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -998,43 +996,6 @@ object YoutubeSearchRepository {
     }
 
     private suspend fun searchViaYtDlp(context: Context, query: String): List<YoutubeSearchItem> {
-        YoutubeDlManager.init(context)
-        val request = YoutubeDLRequest("ytsearch15:$query").apply {
-            addOption("--flat-playlist")
-            addOption("--dump-single-json")
-            addOption("--no-check-certificates")
-            addOption("--socket-timeout", "30")
-        }
-        val response = YoutubeDL.getInstance().execute(request)
-        val json = JSONObject(response.out)
-        val entries = json.optJSONArray("entries") ?: return emptyList()
-        val list = mutableListOf<YoutubeSearchItem>()
-        for (i in 0 until entries.length()) {
-            val entry = entries.optJSONObject(i) ?: continue
-            val id = entry.optString("id", "")
-            val title = entry.optString("title", "")
-            if (id.isBlank() || title.isBlank()) continue
-            val channel = entry.optString("uploader", "").ifBlank { entry.optString("channel", "YouTube") }
-            val durSec = entry.optLong("duration", 0L)
-            val durText = if (durSec > 0) {
-                val m = durSec / 60
-                val s = durSec % 60
-                String.format("%d:%02d", m, s)
-            } else ""
-            val epochMs = entry.optLong("timestamp", 0L).takeIf { it > 0L }?.times(1000L)
-                ?: uploadDateToEpochMs(entry.optString("upload_date", ""))
-            list.add(
-                YoutubeSearchItem(
-                    videoId = id,
-                    title = title,
-                    channel = channel,
-                    durationText = durText,
-                    viewCountText = "",
-                    thumbnailUrl = "https://i.ytimg.com/vi/$id/hqdefault.jpg",
-                    publishedText = relativePublishedText(epochMs)
-                )
-            )
-        }
-        return list
+        return emptyList()
     }
 }

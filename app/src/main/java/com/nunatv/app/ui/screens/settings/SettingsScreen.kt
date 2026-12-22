@@ -1,6 +1,13 @@
 package com.nunatv.app.ui.screens.settings
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.webkit.CookieManager
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +38,9 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,6 +52,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -55,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +81,8 @@ import com.nunatv.app.ui.components.StorageStatusCard
 import com.nunatv.app.ui.components.dpadFocusable
 import com.nunatv.app.updater.AppUpdateManager
 import com.nunatv.app.updater.UpdateCheckResult
+import com.nunatv.app.downloader.YoutubeDlManager
+import com.nunatv.app.util.DebugLogStore
 import com.nunatv.app.util.DeviceUtils
 import com.nunatv.app.util.StorageUtils
 import kotlinx.coroutines.launch
@@ -942,6 +955,139 @@ fun SettingsScreen(
                 text = "Buka Panduan Penggunaan Nuna TV",
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(vertical = 6.dp)
+            )
+        }
+
+        var showDebugLogDialog by remember { mutableStateOf(false) }
+        var isYoutubeSignedIn by remember { mutableStateOf(YoutubeSignInActivity.hasSessionCookie()) }
+        val signInLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                isYoutubeSignedIn = YoutubeSignInActivity.hasSessionCookie()
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Text(
+                    text = "Akun YouTube",
+                    style = MaterialTheme.typography.titleMedium.copy(color = colorScheme.primary)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (isYoutubeSignedIn) {
+                        "Sudah login — jalur cepat memakai sesi akun Anda untuk menghindari bot check."
+                    } else {
+                        "Belum login — login jika YouTube meminta verifikasi (bot check) di jaringan Anda."
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(color = colorScheme.onSurfaceVariant)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { signInLauncher.launch(YoutubeSignInActivity.intent(context)) },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isYoutubeSignedIn) "Ganti Akun" else "Login YouTube")
+                    }
+                    if (isYoutubeSignedIn) {
+                        OutlinedButton(
+                            onClick = {
+                                val cm = CookieManager.getInstance()
+                                cm.removeAllCookies(null)
+                                cm.flush()
+                                YoutubeDlManager.clearVisitorData(context)
+                                isYoutubeSignedIn = false
+                                Toast.makeText(context, "Logout YouTube berhasil", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text("Logout")
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedButton(
+            onClick = { showDebugLogDialog = true },
+            shape = RoundedCornerShape(50),
+            modifier = Modifier
+                .fillMaxWidth()
+                .dpadFocusable(
+                    shape = RoundedCornerShape(50),
+                    style = FocusStyle.PILL,
+                    onClick = { showDebugLogDialog = true }
+                )
+        ) {
+            Text(
+                text = "Lihat / Salin Log Debug",
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(vertical = 6.dp)
+            )
+        }
+
+        if (showDebugLogDialog) {
+            val debugLogs by DebugLogStore.logs.collectAsState()
+            val logText = remember(debugLogs) { DebugLogStore.dumpText() }
+            AlertDialog(
+                onDismissRequest = { showDebugLogDialog = false },
+                title = { Text("Log Debug (${debugLogs.size} baris)") },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(320.dp)
+                            .verticalScroll(rememberScrollState())
+                            .background(colorScheme.surfaceContainerLowest, RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = logText,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurface
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cb.setPrimaryClip(ClipData.newPlainText("Nuna TV Debug Log", logText))
+                            Toast.makeText(context, "Log debug disalin ke clipboard", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Salin Semua")
+                    }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { DebugLogStore.clear() }) {
+                            Text("Bersihkan")
+                        }
+                        TextButton(onClick = { showDebugLogDialog = false }) {
+                            Text("Tutup")
+                        }
+                    }
+                }
             )
         }
 

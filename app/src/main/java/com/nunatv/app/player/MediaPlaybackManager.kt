@@ -15,12 +15,16 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
@@ -40,8 +44,13 @@ import com.nunatv.app.data.preferences.PlaybackPositionStore
 import com.nunatv.app.data.repository.VideoRepository
 import com.nunatv.app.data.repository.YoutubeSearchItem
 import com.nunatv.app.data.repository.YoutubeSearchRepository
+import com.nunatv.app.downloader.FastHttpClient
 import com.nunatv.app.downloader.StreamQualityOption
 import com.nunatv.app.downloader.YoutubeDlManager
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.io.InputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -89,6 +98,7 @@ object MediaPlaybackManager {
 
     private var appContext: Context? = null
     private var exoPlayer: ExoPlayer? = null
+    private var streamCache: SimpleCache? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var resolveJob: Job? = null
     private var relatedFetchJob: Job? = null
@@ -656,11 +666,16 @@ object MediaPlaybackManager {
             if (_state.value.currentVideo?.videoId != item.videoId) return@launch
 
             if (resolved == null) {
+                val detail = YoutubeDlManager.lastResolveError?.takeIf { it.isNotBlank() }
                 _state.update {
                     it.copy(
                         isLoadingStream = false,
                         streamLoadStage = null,
-                        streamLoadError = "Gagal memuat stream video. Periksa koneksi atau coba lagi."
+                        streamLoadError = if (detail != null) {
+                            "Gagal memuat stream video ($detail). Periksa koneksi atau coba lagi."
+                        } else {
+                            "Gagal memuat stream video. Periksa koneksi atau coba lagi."
+                        }
                     )
                 }
                 return@launch
@@ -820,10 +835,33 @@ object MediaPlaybackManager {
         }
     }
 
-    private fun createStreamMediaSource(streamUrl: String, userAgent: String?): MediaSource {
+    private fun getOrCreateStreamCache(): SimpleCache? {
+        streamCache?.let { return it }
+        val ctx = appContext ?: return null
+        return try {
+            val cacheDir = File(ctx.cacheDir, "stream_cache")
+            val evictor = LeastRecentlyUsedCacheEvictor(128L * 1024L * 1024L) // 128 MB LRU
+            SimpleCache(cacheDir, evictor, StandaloneDatabaseProvider(ctx)).also {
+                streamCache = it
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "SimpleCache tidak tersedia, lanjut tanpa disk cache: ${t.message}")
+            null
+        }
+    }
+
+    private fun createStreamMediaSource(
+        streamUrl: String,
+        userAgent: String?,
+        cacheKey: String? = null
+    ): MediaSource {
         val uri = Uri.parse(streamUrl)
         val lower = streamUrl.lowercase()
-        val item = MediaItem.fromUri(uri)
+        val itemBuilder = MediaItem.Builder().setUri(uri)
+        if (!cacheKey.isNullOrBlank()) {
+            itemBuilder.setCustomCacheKey(cacheKey)
+        }
+        val item = itemBuilder.build()
         val factory = buildHttpFactory(userAgent)
         return when {
             lower.contains(".m3u8") || lower.contains("manifest/hls") -> {
@@ -833,13 +871,24 @@ object MediaPlaybackManager {
                 DashMediaSource.Factory(factory).createMediaSource(item)
             }
             else -> {
-                // File progresif googlevideo wajib memakai BoundedRangeHttpDataSource
-                // (lihat kelas di bawah berkas ini); manifest HLS/DASH tidak, karena
-                // segmennya sudah dibatasi oleh parser manifest.
-                val boundedFactory = DataSource.Factory {
-                    BoundedRangeHttpDataSource(factory)
+                // Gunakan OkHttp HTTP/1.1 IPv4-pinned (pool bersama dengan resolver) +
+                // bounded range 1 MB per open agar bebas HTTP 403 open-range.
+                val effectiveUa = userAgent?.takeIf { it.isNotBlank() }
+                    ?: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+                val upstreamFactory = DataSource.Factory {
+                    OkHttpBoundedRangeDataSource(effectiveUa)
                 }
-                ProgressiveMediaSource.Factory(boundedFactory).createMediaSource(item)
+                val cache = if (!cacheKey.isNullOrBlank()) getOrCreateStreamCache() else null
+                val finalFactory = if (cache != null) {
+                    CacheDataSource.Factory()
+                        .setCache(cache)
+                        .setUpstreamDataSourceFactory(upstreamFactory)
+                        .setCacheKeyFactory { spec -> spec.key ?: spec.uri.toString() }
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                } else {
+                    upstreamFactory
+                }
+                ProgressiveMediaSource.Factory(finalFactory).createMediaSource(item)
             }
         }
     }
@@ -847,12 +896,19 @@ object MediaPlaybackManager {
     private fun prepareAndPlayStream(videoUrl: String, audioUrl: String?, seekMs: Long, userAgent: String? = null) {
         val player = exoPlayer ?: return
         try {
+            val snap = _state.value
+            val vidId = snap.currentVideo?.videoId?.takeIf { it.isNotBlank() }
+            val qualityHeight = snap.activeStreamQuality?.height ?: 0
+            val isCacheable = !snap.isLiveStream && vidId != null
+            val videoCacheKey = if (isCacheable) "v_${vidId}_${qualityHeight}" else null
+            val audioCacheKey = if (isCacheable) "a_${vidId}" else null
+
             if (!audioUrl.isNullOrBlank() && videoUrl.startsWith("http")) {
-                val videoSource = createStreamMediaSource(videoUrl, userAgent)
-                val audioSource = createStreamMediaSource(audioUrl, userAgent)
+                val videoSource = createStreamMediaSource(videoUrl, userAgent, cacheKey = videoCacheKey)
+                val audioSource = createStreamMediaSource(audioUrl, userAgent, cacheKey = audioCacheKey)
                 player.setMediaSource(MergingMediaSource(videoSource, audioSource))
             } else if (videoUrl.startsWith("http")) {
-                player.setMediaSource(createStreamMediaSource(videoUrl, userAgent))
+                player.setMediaSource(createStreamMediaSource(videoUrl, userAgent, cacheKey = videoCacheKey))
             } else {
                 player.setMediaItem(MediaItem.fromUri(Uri.parse(videoUrl)))
             }
@@ -1085,60 +1141,148 @@ object MediaPlaybackManager {
 }
 
 /**
- * DataSource untuk stream file progresif googlevideo (hasil pencarian).
- *
- * URL adaptif Innertube (client ANDROID/IOS berparameter `rqh=1`) menolak request
- * tanpa header Range dan menolak range terbuka `bytes=N-` dengan HTTP 403; hanya
- * range terbatas yang diterima. ProgressiveMediaPeriod Media3 selalu membuka
- * stream dengan DataSpec tanpa length, sehingga request pertamanya tidak membawa
- * Range sama sekali dan request lanjutannya memakai range terbuka. Kelas ini
- * mengubah setiap open tanpa length menjadi range terbatas per chunk (1 MB),
- * berurutan mengikuti posisi baca loader. Loader Media3 membuka ulang stream
- * pada posisi terakhir setiap kali chunk habis, sehingga seluruh berkas tetap
- * terbaca sebagai satu stream utuh tanpa pernah mengirim range terbuka.
+ * OkHttp-backed HttpDataSource sharing FastHttpClient's IPv4-pinned HTTP/1.1
+ * connection pool with YoutubeDlManager's InnerTube resolver (same pattern as
+ * ym-port), while keeping googlevideo range requests bounded to 1 MB chunks.
  */
-private class BoundedRangeHttpDataSource(
-    private val delegateFactory: HttpDataSource.Factory
+@OptIn(UnstableApi::class)
+private class OkHttpBoundedRangeDataSource(
+    private val defaultUserAgent: String
 ) : HttpDataSource {
 
-    private val delegate: HttpDataSource = delegateFactory.createDataSource()
+    private val requestProperties = mutableMapOf<String, String>()
+    private val transferListeners = mutableListOf<TransferListener>()
+    private var response: Response? = null
+    private var responseStream: InputStream? = null
+    private var currentUri: Uri? = null
+    private var currentDataSpec: DataSpec? = null
+    private var opened = false
 
     override fun open(dataSpec: DataSpec): Long {
-        val boundedSpec = if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
-            dataSpec.buildUpon().setLength(CHUNK_BYTES).build()
-        } else {
-            dataSpec
+        currentDataSpec = dataSpec
+        currentUri = dataSpec.uri
+        val url = dataSpec.uri.toString()
+        val length = if (dataSpec.length == C.LENGTH_UNSET.toLong()) CHUNK_BYTES else dataSpec.length
+        val start = dataSpec.position
+        val end = start + length - 1
+
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", defaultUserAgent)
+            .header("Referer", "https://www.youtube.com/")
+            .header("Origin", "https://www.youtube.com")
+            .header("Range", "bytes=$start-$end")
+
+        for ((k, v) in requestProperties) {
+            reqBuilder.header(k, v)
         }
-        return delegate.open(boundedSpec)
+
+        val resp = try {
+            FastHttpClient.client.newCall(reqBuilder.build()).execute()
+        } catch (e: IOException) {
+            throw HttpDataSource.HttpDataSourceException.createForIOException(
+                e,
+                dataSpec,
+                HttpDataSource.HttpDataSourceException.TYPE_OPEN
+            )
+        }
+
+        response = resp
+        val code = resp.code
+        if (!resp.isSuccessful && code != 206) {
+            val headers = resp.headers.toMultimap()
+            val bodyBytes = try {
+                resp.body?.bytes() ?: ByteArray(0)
+            } catch (_: Throwable) {
+                ByteArray(0)
+            }
+            resp.close()
+            response = null
+            throw HttpDataSource.InvalidResponseCodeException(
+                code,
+                resp.message,
+                null,
+                headers,
+                dataSpec,
+                bodyBytes
+            )
+        }
+
+        val body = resp.body ?: throw HttpDataSource.HttpDataSourceException(
+            "Empty response body",
+            dataSpec,
+            HttpDataSource.HttpDataSourceException.TYPE_OPEN
+        )
+        responseStream = body.byteStream()
+        opened = true
+        transferListeners.forEach { it.onTransferStart(this, dataSpec, /* isNetwork = */ true) }
+
+        val contentLength = body.contentLength()
+        return if (contentLength >= 0L) contentLength else C.LENGTH_UNSET.toLong()
     }
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        delegate.read(buffer, offset, length)
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        val stream = responseStream ?: return C.RESULT_END_OF_INPUT
+        val read = try {
+            stream.read(buffer, offset, length)
+        } catch (e: IOException) {
+            val spec = currentDataSpec ?: return C.RESULT_END_OF_INPUT
+            throw HttpDataSource.HttpDataSourceException.createForIOException(
+                e,
+                spec,
+                HttpDataSource.HttpDataSourceException.TYPE_READ
+            )
+        }
+        if (read == -1) return C.RESULT_END_OF_INPUT
+        val spec = currentDataSpec
+        if (spec != null && read > 0) {
+            transferListeners.forEach { it.onBytesTransferred(this, spec, /* isNetwork = */ true, read) }
+        }
+        return read
+    }
 
     override fun close() {
-        delegate.close()
+        try {
+            responseStream?.close()
+        } catch (_: Throwable) {
+        }
+        responseStream = null
+        try {
+            response?.close()
+        } catch (_: Throwable) {
+        }
+        response = null
+        val spec = currentDataSpec
+        if (opened && spec != null) {
+            opened = false
+            transferListeners.forEach { it.onTransferEnd(this, spec, /* isNetwork = */ true) }
+        }
+        currentDataSpec = null
     }
 
     override fun addTransferListener(transferListener: TransferListener) {
-        delegate.addTransferListener(transferListener)
+        transferListeners.add(transferListener)
     }
 
-    override fun getUri(): Uri? = delegate.uri
+    override fun getUri(): Uri? = response?.request?.url?.toString()?.let(Uri::parse) ?: currentUri
 
-    override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        response?.headers?.toMultimap() ?: emptyMap()
 
-    override fun getResponseCode(): Int = delegate.responseCode
+    override fun getResponseCode(): Int = response?.code ?: -1
 
     override fun setRequestProperty(key: String, value: String) {
-        delegate.setRequestProperty(key, value)
+        requestProperties[key] = value
     }
 
     override fun clearRequestProperty(key: String) {
-        delegate.clearRequestProperty(key)
+        requestProperties.remove(key)
     }
 
     override fun clearAllRequestProperties() {
-        delegate.clearAllRequestProperties()
+        requestProperties.clear()
     }
 
     companion object {

@@ -2,6 +2,25 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.3.12] - 2026-12-22
+
+Migrasi penuh ke jalur cepat murni Kotlin (HTTP/1.1 + IPv4-first + login YouTube WebView + native `MediaMuxer`) dan penghapusan dependensi `youtubedl-android`/`FFmpeg` sehingga ukuran APK jauh lebih kecil dan penggunaan RAM lebih ringan (`versionCode = 16`).
+
+### Ditambahkan
+- **Login YouTube WebView (`YoutubeSignInActivity`)**: Opsi Login / Ganti Akun / Logout di Pengaturan agar jalur cepat memakai cookies sesi akun (`Cookie` + `Authorization: SAPISIDHASH`) untuk melewati *bot check* YouTube.
+- **Mode Log Debug bawaan (`DebugLogStore`)**: Tombol **Lihat / Salin Log Debug** di Pengaturan untuk melihat dan menyalin log diagnosa langsung tanpa perlu ADB.
+- **Disk cache ExoPlayer (`SimpleCache`)**: Cache stream progresif non-live (128 MB LRU) dengan `customCacheKey` terpisah untuk video dan audio.
+- **Direct parallel download + native muxing**: `downloadVideoFast` mengunduh video dan audio secara paralel per chunk 4 MB via `FastHttpClient` dan menggabungkannya secara native dengan `MediaExtractor` + `MediaMuxer`.
+- **Cover thumbnail lokal untuk offline**: Cover video (`<videoId>.jpg`) kini ikut diunduh dan disimpan lokal saat unduhan selesai.
+
+### Diubah
+- **Hapus `youtubedl-android` & `FFmpeg`**: Mengurangi ukuran APK debug dari ~72–79 MB menjadi ~25 MB dan menghilangkan overhead proses Python/FFmpeg.
+- **Client InnerTube diperbarui**: Menggunakan `VISIONOS`, `IOS_PRODUCER`, dan `ANDROID_VR` dengan `visitorData` yang diambil & di-cache dari YouTube, plus reset `visitorData` otomatis saat mendeteksi *bot check*.
+
+### Diperbaiki
+- **Metadata audio-only offline**: Judul, subtitle/channel, durasi, dan cover thumbnail kini diperbarui ulang dari cache resolve setelah `downloadVideoFast` selesai agar tidak tersimpan sebagai `"YouTube Video (<id>)"`.
+- **Short-circuit *bot check***: Jika jalur cepat mendapat `LOGIN_REQUIRED` tanpa cookie login, aplikasi langsung menampilkan pesan yang jelas tanpa menunggu fallback panjang.
+
 ## [1.3.11] - 2026-12-14
 
 Perbaikan pemutaran video unduhan dari folder publik di Android TV, thumbnail hasil impor, dan klik putar yang membuat aplikasi keluar (`versionCode = 15`). Terverifikasi di emulator Android TV: video dari folder publik ter-import, thumbnail tampil, dan terputar tanpa crash.

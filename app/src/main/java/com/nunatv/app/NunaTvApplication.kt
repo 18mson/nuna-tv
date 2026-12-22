@@ -8,8 +8,6 @@ import android.util.Log
 import com.nunatv.app.data.local.NunaDatabase
 import com.nunatv.app.downloader.DownloadService
 import com.nunatv.app.updater.AppUpdateManager
-import com.yausername.ffmpeg.FFmpeg
-import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -65,12 +63,17 @@ class NunaTvApplication : Application() {
                     Log.d(TAG, "Memulihkan ${recoveredInternal + recoveredPublic} video offline ke database")
                 }
 
-                com.nunatv.app.downloader.YoutubeDlManager.init(applicationContext)
-                Log.d(TAG, "YoutubeDL & FFmpeg berhasil diinisialisasi")
-                // Update binary yt-dlp ke versi stable terbaru agar extractor YouTube selalu up-to-date
-                com.nunatv.app.downloader.YoutubeDlManager.updateYtDlp(applicationContext)
+                // Hangatkan visitorData lebih awal agar play pertama tidak membayar
+                // fetch homepage di jalur kritis. Kegagalan di sini tidak fatal.
+                try {
+                    val visitorData = com.nunatv.app.downloader.YoutubeDlManager
+                        .warmUpVisitorData(applicationContext)
+                    Log.d(TAG, "Warm-up visitorData selesai, ada=${!visitorData.isNullOrBlank()}")
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Warm-up visitorData gagal: ${e.message}")
+                }
             } catch (e: Throwable) {
-                Log.e(TAG, "Gagal menginisialisasi YoutubeDL/FFmpeg: ${e.message}", e)
+                Log.e(TAG, "Gagal inisialisasi awal aplikasi: ${e.message}", e)
             }
         }
     }

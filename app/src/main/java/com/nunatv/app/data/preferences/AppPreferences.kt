@@ -51,17 +51,18 @@ enum class VideoResolution(
         preferredHeight = 720,
         isDetail = false
     ),
-    // Tiket Sedang diunduh pada 480p lalu di-encode ulang dengan bitrate yang
-    // dikunci setara Rendah (+ audio 64 kbps), sehingga ukuran file akhir
-    // mendekati ukuran Rendah untuk durasi yang sama.
+    // Konten diunduh pada 480p lalu di-encode ulang dengan bitrate yang
+    // ditargetkan setara Rendah per-video (diestimasi dari ukuran stream
+    // Rendah saat download; nilai di bawah ini hanya fallback bila estimasi
+    // gagal), sehingga ukuran file akhir mendekati Rendah untuk durasi sama.
     MEDIUM_ECO(
         label = "Sedang Hemat",
         description = "480p, ukuran file setara Rendah (bitrate dikunci)",
         formatSpec = "bestvideo[height<=480]+bestaudio/best[height<=480]/best",
         preferredHeight = 480,
         isDetail = false,
-        targetVideoBitrateKbps = 400,
-        targetAudioBitrateKbps = 64,
+        targetVideoBitrateKbps = 200,
+        targetAudioBitrateKbps = 48,
         transcodeHeight = 480
     ),
     HIGH(

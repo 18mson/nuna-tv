@@ -1,19 +1,19 @@
 {
-  "versionCode": 17,
-  "versionName": "1.3.13",
-  "title": "Nuna TV 1.3.13",
-  "notes": "- Preset unduhan Sedang Hemat baru: video 480p di-encode ulang (Media3 Transformer H.264+AAC, bitrate video 400 kbps + audio 64 kbps) sehingga ukuran file setara Rendah untuk durasi yang sama; bila transcode gagal, file sumber tetap disimpan apa adanya\n- Progres muxing unduhan kini berjenjang berdasarkan byte yang disalin (90-95%; 90-92% untuk Sedang Hemat), kartu unduhan di TV tidak lagi terlihat stuck di 94%\n- Redesain tampilan TV & ponsel: rail navigasi TV, navbar pill kaca melayang di ponsel, overlay & panel Pengaturan Pemutar TV baru (glassmorphic), penyelarasan palet tema, dan styling MiniPlayer/dialog yang konsisten",
+  "versionCode": 18,
+  "versionName": "1.3.14",
+  "title": "Nuna TV 1.3.14",
+  "notes": "- Sedang Hemat kini menargetkan bitrate adaptif per-video dari ukuran stream Rendah aslinya (sebelumnya tetap 400 kbps), ditambah loop koreksi bila encoder overshoot dari target\n- Codec modern HEVC-first untuk Sedang Hemat bila encoder hardware tersedia, fallback otomatis ke H.264 (termasuk penolakan bila encoder fallback Media3 menurunkan resolusi di bawah 480p)\n- Jalur hemat-kuota VP9/WebM langsung tanpa transcode disiapkan dan aktif otomatis bila stream VP9 tersedia dari YouTube; saat ini client anonim hanya mengembalikan AVC sehingga transcode yang berjalan\n- Perbaikan progres muxing berjenjang dari rilis sebelumnya dipertahankan (90-95%, tidak stuck di 94%)",
   "publishedAt": "",
   "mandatory": false,
   "assets": {
     "arm64-v8a": {
-      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.13/nuna-tv-v1.3.13-arm64-v8a.apk",
-      "sha256": "9c2f3352ecded0ccc37f4c9b9297a12775aca3f884ea14293f3917fa95604eee",
+      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.14/nuna-tv-v1.3.14-arm64-v8a.apk",
+      "sha256": "bf93d612ab793cbd64e9d1cabc26540d60306111b2e071e3b60da4db7120ae25",
       "sizeBytes": 3873903
     },
     "armeabi-v7a": {
-      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.13/nuna-tv-v1.3.13-armeabi-v7a.apk",
-      "sha256": "ff2937ee4af80aff55c60b37cadc62c47c2bc1a23237f897b5440e4126ec8d5a",
+      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.14/nuna-tv-v1.3.14-armeabi-v7a.apk",
+      "sha256": "a39781359292eac2ec17591f549d50a11102169bee0c89021c4631f66c4eaed1",
       "sizeBytes": 3869395
     }
   }

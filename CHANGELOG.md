@@ -2,6 +2,13 @@
 
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.3.14] - 2026-12-23
+
+### Diubah
+- **Target bitrate Sedang Hemat kini adaptif per-video**: Sebelumnya dikunci tetap 400 kbps video + 64 kbps audio, padahal bitrate total stream Rendah YouTube ternyata hanya ~250 kbps (terukur: video 3:14 Rendah 6,1 MB vs Sedang Hemat lama 11,6 MB). Kini target dihitung dari ukuran stream Rendah video itu sendiri (probe `Content-Range` stream ≤240p dibagi durasi; audio 20% total, dibatasi 32–64 kbps, video minimal 128 kbps). Bila probe gagal, fallback ke 200 kbps video + 48 kbps audio.
+- **Loop koreksi bitrate transcode**: Sebagian encoder mengabaikan bitrate rendah yang diminta (terukur di emulator: permintaan total 252 kbps menghasilkan ~350 kbps). Hasil encode pertama kini diukur, dan bila >12% di atas target, video di-encode ulang sekali dengan bitrate yang diskalakan proporsional. Resolusi tetap 480p (best-effort mengikuti kemampuan encoder perangkat).
+- **Codec modern HEVC-first untuk Sedang Hemat**: Bila perangkat punya encoder HEVC hardware, video di-encode HEVC (kualitas per-bit lebih baik daripada H.264 pada ukuran yang sama) dengan fallback otomatis ke H.264 bila gagal — termasuk bila encoder fallback Media3 diam-diam menurunkan resolusi di bawah 480p, hasil codec tersebut ditolak. Sedang Hemat juga mencoba jalur hemat-kuota tanpa transcode (stream VP9 YouTube diunduh apa adanya sebagai WebM) bila respons client menyediakannya; saat ini client Innertube anonim yang dipakai app hanya mengembalikan AVC, jadi jalur tersebut pasif dan transcode yang berjalan.
+
 ## [1.3.13] - 2026-12-22
 
 ### Ditambahkan

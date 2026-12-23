@@ -56,6 +56,9 @@ interface VideoDao {
     @Query("UPDATE downloaded_videos SET category = :category WHERE id = :id")
     suspend fun updateCategory(id: Long, category: String)
 
+    @Query("UPDATE downloaded_videos SET resolution = :resolution WHERE id = :id")
+    suspend fun updateResolution(id: Long, resolution: String)
+
     @Query("SELECT DISTINCT category FROM downloaded_videos WHERE category != ''")
     fun getAllCategories(): Flow<List<String>>
 

@@ -273,6 +273,7 @@ class DownloadService : Service() {
         // 3. Mulai Download — coba jalur cepat langsung (OkHttp HTTP/1.1 IPv4-pinned
         //    + paralel video/audio + native MediaMuxer) sebelum fallback ke yt-dlp.
         val isAudioOnly = resolution == VideoResolution.AUDIO || resolution == VideoResolution.AUDIO_ONLY
+        var usedLowFallback = false
         updateNotification("Mengunduh cepat • $title", 0, indeterminate = true)
         val fastDownloadedFile = YoutubeDlManager.downloadVideoFast(
             context = applicationContext,
@@ -285,6 +286,9 @@ class DownloadService : Service() {
             targetAudioBitrateKbps = resolution.targetAudioBitrateKbps,
             transcodeHeight = resolution.transcodeHeight
         ) { progress, _, stageDesc ->
+            if (stageDesc.contains("Rendah sebagai fallback", ignoreCase = true)) {
+                usedLowFallback = true
+            }
             val progressInt = progress.toInt().coerceIn(0, 100)
             updateNotification("$title • $stageDesc", progressInt, indeterminate = progressInt <= 0 || progressInt >= 94)
             serviceScope.launch {
@@ -299,12 +303,19 @@ class DownloadService : Service() {
             cleanupPartialFiles(destDir, videoId)
             val reason = YoutubeDlManager.lastResolveError?.takeIf { it.isNotBlank() }
                 ?: "Gagal mengunduh stream video langsung (format tidak didukung atau koneksi terputus)"
+            // Login YouTube adalah opsi tambahan, bukan prasyarat download.
+            // Jangan mengubah error anonim menjadi instruksi login karena visitorData
+            // dan client anonim tetap dicoba oleh resolver.
             Result.failure(Exception(reason))
         }
 
         // 4. Update Database Sesuai Hasil
         result.fold(
             onSuccess = { downloadedFile ->
+                if (usedLowFallback) {
+                    dao.updateResolution(recordId, "Rendah (fallback)")
+                    Log.d(TAG, "Kualitas kartu diperbarui menjadi Rendah (fallback) untuk $videoId")
+                }
                 var finalTitle = title
                 var finalUploader = uploader
                 var finalThumb = thumbnailUrl

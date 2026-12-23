@@ -66,6 +66,7 @@ class YoutubeSignInActivity : ComponentActivity() {
                 false
             }
         }
+
     }
 
     private val harvestTick = object : Runnable {
@@ -117,17 +118,22 @@ class YoutubeSignInActivity : ComponentActivity() {
                                 cm.setAcceptCookie(true)
                                 WebView(ctx).apply {
                                     cm.setAcceptThirdPartyCookies(this, true)
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    settings.databaseEnabled = true
+                                     settings.javaScriptEnabled = true
+                                     settings.domStorageEnabled = true
+                                     settings.databaseEnabled = true
+                                     settings.loadWithOverviewMode = true
+                                     settings.useWideViewPort = true
+                                     settings.userAgentString = settings.userAgentString
+                                         .replace("; wv", "")
+                                         .replace("Version/4.0 ", "")
                                     webChromeClient = WebChromeClient()
                                     webViewClient = object : WebViewClient() {
                                         override fun onPageFinished(view: WebView?, url: String?) {
-                                            if (url != null && url.startsWith(HOME_URL)) {
-                                                harvestAttempts = 0
-                                                handler.removeCallbacks(harvestTick)
-                                                handler.post(harvestTick)
-                                            }
+                                             if (url != null && url.startsWith(HOME_URL)) {
+                                                 harvestAttempts = 0
+                                                 handler.removeCallbacks(harvestTick)
+                                                 handler.post(harvestTick)
+                                             }
                                         }
                                     }
                                     loadUrl(START_URL)
@@ -138,11 +144,7 @@ class YoutubeSignInActivity : ComponentActivity() {
                     }
                     BackHandler {
                         val wv = webView
-                        if (wv != null && wv.canGoBack()) {
-                            wv.goBack()
-                        } else {
-                            finishCancelled()
-                        }
+                        if (wv != null && wv.canGoBack()) wv.goBack() else finishCancelled()
                     }
                 }
             }

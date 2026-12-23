@@ -40,6 +40,13 @@ data class StreamQualityOption(
     val audioMime: String? = null
 )
 
+private data class EcoTarget(
+    val videoKbps: Int,
+    val audioKbps: Int,
+    val lowStreamBytes: Long? = null,
+    val lowOption: StreamQualityOption? = null
+)
+
 data class ResolvedYoutubeVideo(
     val videoId: String,
     val title: String,
@@ -51,7 +58,7 @@ data class ResolvedYoutubeVideo(
     val audioStreamUrl: String?,
     val activeQuality: StreamQualityOption,
     val qualityOptions: List<StreamQualityOption>,
-    // Opsi VP9+Opus per ketinggian untuk jalur Sedang Hemat hemat-kuota
+    // Opsi VP9/AV1 + audio per ketinggian untuk jalur Sedang Hemat hemat-kuota
     // (unduh stream efisien YouTube apa adanya, tanpa transcode).
     val vp9Options: List<StreamQualityOption> = emptyList(),
     val isLive: Boolean = false,
@@ -453,6 +460,19 @@ object YoutubeDlManager {
     // ANDROID/IOS sengaja tidak dipakai: tanpa PO token mereka hanya menjawab
     // LOGIN_REQUIRED atau muxed 360p, dan dulu memenuhi jalur cepat dengan error.
     private val FAST_INNERTUBE_CLIENTS = listOf(
+        // YouTube Music web client. It is attempted anonymously before the
+        // device clients because it is the same public player family used by
+        // ym-port. No account cookie is required for public videos.
+        InnertubeClientSpec(
+            clientName = "WEB_REMIX",
+            clientId = "67",
+            clientVersion = "1.20260218.01.00",
+            userAgent = MUSIC_CHROME_UA,
+            deviceMake = "",
+            deviceModel = "",
+            osName = "Windows",
+            osVersion = "10"
+        ),
         // Client utama ym-port: URL adaptif polos tanpa cipher dan tanpa PO token.
         InnertubeClientSpec(
             clientName = "VISIONOS",
@@ -498,8 +518,9 @@ object YoutubeDlManager {
         context: Context?,
         clientNames: List<String>? = null
     ): ResolvedYoutubeVideo? {
-        // Tanpa visitorData yang valid, semua client anonim dijawab LOGIN_REQUIRED.
-        // Lebih baik lewati jalur cepat daripada menembak request yang pasti ditolak.
+        // VisitorData anonim diperlukan oleh sebagian client, tetapi cookie login
+        // tidak diperlukan. VisitorData diambil dari homepage dan di-refresh bila
+        // YouTube menandai sesi anonim sebagai bot.
         val visitorData = getVisitorData(context, forceRefresh = false)
         if (visitorData.isNullOrBlank()) {
             lastResolveError = "tidak bisa mengambil visitor ID YouTube"
@@ -592,6 +613,14 @@ object YoutubeDlManager {
         return fastResult ?: bestFallback
     }
 
+    fun hasYoutubeSession(): Boolean = !getYoutubeCookieString().isNullOrBlank() &&
+        getYoutubeCookieString().orEmpty().let { cookie ->
+            cookie.split(';').any { pair ->
+                val name = pair.trim().substringBefore('=').trim()
+                name == "SAPISID" || name == "__Secure-3PAPISID" || name == "__Secure-1PAPISID"
+            }
+        }
+
     private fun getYoutubeCookieString(): String? {
         return try {
             val cookieManager = android.webkit.CookieManager.getInstance()
@@ -652,19 +681,35 @@ object YoutubeDlManager {
                     })
                 })
                 put("videoId", videoId)
+                if (spec.clientName == "WEB_REMIX") {
+                    put("playbackContext", JSONObject().apply {
+                        put("contentPlaybackContext", JSONObject().apply {
+                            put("html5Preference", "HTML5_PREF_WANTS")
+                        })
+                    })
+                }
                 put("contentCheckOk", true)
                 put("racyCheckOk", true)
             }
 
             val reqBuilder = Request.Builder()
-                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .url(
+                    if (spec.clientName == "WEB_REMIX") {
+                        "https://music.youtube.com/youtubei/v1/player?prettyPrint=false"
+                    } else {
+                        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+                    }
+                )
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .header("Content-Type", "application/json")
                 .header("User-Agent", userAgent)
                 .header("X-YouTube-Client-Name", spec.clientId)
                 .header("X-YouTube-Client-Version", spec.clientVersion)
                 .header("X-Goog-Visitor-Id", visitorData)
-                .header("Origin", "https://www.youtube.com")
+                .header(
+                    "Origin",
+                    if (spec.clientName == "WEB_REMIX") "https://music.youtube.com" else "https://www.youtube.com"
+                )
             val cookieHeader = getYoutubeCookieString()
             if (!cookieHeader.isNullOrBlank()) {
                 reqBuilder.header("Cookie", cookieHeader)
@@ -675,7 +720,8 @@ object YoutubeDlManager {
 
             val body = FastHttpClient.fastApiClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    onError?.invoke("HTTP ${resp.code}")
+                    val code = resp.code
+                    onError?.invoke("HTTP $code")
                     return null
                 }
                 resp.body?.string() ?: run {
@@ -781,12 +827,14 @@ object YoutubeDlManager {
                     )
                 }
 
-                // Jalur Sedang Hemat: simpan opsi VP9 bitrate tertinggi per
+                // Jalur Sedang Hemat: simpan opsi VP9/AV1 bitrate tertinggi per
                 // ketinggian. Audio dipasangkan Opus bila ada, selain itu AAC
                 // terbaik — mux WebM akan menolaknya di perangkat yang tidak
                 // mendukung dan pemanggil jatuh ke jalur transcode.
                 val vp9AudioUrl = bestOpusUrl ?: bestAudioUrl
-                if (!isMuxed && mime.contains("vp9", ignoreCase = true) && vp9AudioUrl != null) {
+                val isEfficientCodec = mime.contains("vp9", ignoreCase = true) ||
+                    mime.contains("av01", ignoreCase = true)
+                if (!isMuxed && isEfficientCodec && vp9AudioUrl != null) {
                     val vp9Bitrate = f.optLong("bitrate", 0L)
                     val existingVp9 = vp9ByHeight[height]
                     if (existingVp9 == null || vp9Bitrate > existingVp9.first) {
@@ -819,7 +867,7 @@ object YoutubeDlManager {
                 TAG,
                 "Format adaptif (${clientName}): video=" +
                     optionsByHeight.values.joinToString(",") { "${it.second.height}p:${it.second.videoMime}" } +
-                    " vp9=" + vp9Options.joinToString(",") { "${it.height}p" } +
+                " vp9/av1=" + vp9Options.joinToString(",") { "${it.height}p:${it.videoMime.substringBefore(';')}" } +
                     " audio=" + bestAudioMime + " opus=" + bestOpusMime
             )
 
@@ -1187,10 +1235,10 @@ object YoutubeDlManager {
             // Bitrate efektif Sedang Hemat dihitung dari ukuran stream Rendah
             // video ini sendiri (bukan konstanta preset), agar ukuran hasil
             // transcode benar-benar setara Rendah untuk durasi apa pun.
-            val effectiveEcoBitrates = if (transcodeHeight > 0 && targetVideoBitrateKbps > 0) {
+            val ecoTarget = if (transcodeHeight > 0 && targetVideoBitrateKbps > 0) {
                 estimateEcoBitrates(resolved, userAgent, targetVideoBitrateKbps, targetAudioBitrateKbps)
             } else {
-                targetVideoBitrateKbps to targetAudioBitrateKbps
+                EcoTarget(targetVideoBitrateKbps, targetAudioBitrateKbps)
             }
 
             if (aUrl.isNullOrBlank()) {
@@ -1205,7 +1253,8 @@ object YoutubeDlManager {
                 }
                 val finished = finalizeMp4Download(
                     context, tempVideo, outFile,
-                    effectiveEcoBitrates.first, effectiveEcoBitrates.second, transcodeHeight, onProgress
+                    ecoTarget.videoKbps, ecoTarget.audioKbps, transcodeHeight, ecoTarget.lowStreamBytes,
+                    ecoTarget.lowOption, userAgent, onProgress
                 )
                 if (finished != null) onProgress(100f, 0L, "Selesai")
                 return@withContext finished
@@ -1261,7 +1310,8 @@ object YoutubeDlManager {
             }
             val finished = finalizeMp4Download(
                 context, tempMuxed, outFile,
-                effectiveEcoBitrates.first, effectiveEcoBitrates.second, transcodeHeight, onProgress
+                ecoTarget.videoKbps, ecoTarget.audioKbps, transcodeHeight, ecoTarget.lowStreamBytes,
+                ecoTarget.lowOption, userAgent, onProgress
             ) ?: return@withContext null
             onProgress(100f, 0L, "Selesai")
             finished
@@ -1278,9 +1328,9 @@ object YoutubeDlManager {
     }
 
     /**
-     * Percobaan jalur Sedang Hemat tanpa transcode: unduh stream VP9+Opus
+     * Percobaan jalur Sedang Hemat tanpa transcode: unduh stream VP9/AV1 + audio
      * ≤[targetHeight] apa adanya dan mux menjadi WebM. Mengembalikan file
-     * final, atau null bila VP9 tidak tersedia/gagal di perangkat — pemanggil
+     * final, atau null bila codec efisien tidak tersedia/gagal di perangkat — pemanggil
      * lalu memakai jalur unduh AVC + transcode seperti biasa.
      */
     private suspend fun tryDownloadVp9Direct(
@@ -1294,16 +1344,39 @@ object YoutubeDlManager {
         targetHeight: Int,
         onProgress: (progress: Float, etaInSeconds: Long, stage: String) -> Unit
     ): File? {
-        val vp9Opt = resolved.vp9Options.firstOrNull { it.height <= targetHeight && it.height >= 360 }
+        val vp9Opt = resolved.vp9Options
+            .filter { it.height <= targetHeight && it.height >= 360 }
+            .sortedWith(compareByDescending<StreamQualityOption> { it.height }.thenBy {
+                if (it.videoMime.contains("vp9", true)) 0 else 1
+            })
+            .firstOrNull()
         DebugLogStore.d(
             TAG,
-            "Opsi VP9 Sedang Hemat: tersedia=${resolved.vp9Options.map { it.height }} dipilih=${vp9Opt?.height}"
+            "Opsi codec efisien Sedang Hemat: tersedia=${resolved.vp9Options.map { "${it.height}p/${it.videoMime}" }} dipilih=${vp9Opt?.videoMime}"
         )
         if (vp9Opt == null) return null
         val vUrl = vp9Opt.videoUrl
         val aUrl = vp9Opt.audioUrl ?: return null
         if (!vUrl.startsWith("http") || vUrl.contains(".m3u8", true) || vUrl.contains(".mpd", true)) return null
         if (!aUrl.startsWith("http") || aUrl.contains(".m3u8", true) || aUrl.contains(".mpd", true)) return null
+
+        // Probe dulu agar stream 480p yang boros tidak diunduh lalu dibuang.
+        // Batas 120% memberi ruang untuk peningkatan kualitas 480p tanpa
+        // membiarkan stream yang jauh lebih besar dari preset Rendah.
+        val lowOpt = resolved.qualityOptions.firstOrNull { it.height <= 240 }
+            ?: resolved.qualityOptions.firstOrNull { it.height <= 360 }
+        val lowBytes = lowOpt?.let { option ->
+            val videoBytes = probeContentLength(option.videoUrl, userAgent)
+            val audioBytes = option.audioUrl?.let { probeContentLength(it, userAgent) } ?: 0L
+            videoBytes?.plus(audioBytes)
+        }
+        val candidateBytes = probeContentLength(vUrl, userAgent)?.let { videoBytes ->
+            videoBytes + (probeContentLength(aUrl, userAgent) ?: 0L)
+        }
+        if (lowBytes != null && candidateBytes != null && candidateBytes > (lowBytes * 1.20f).toLong()) {
+            DebugLogStore.d(TAG, "${vp9Opt.videoMime} ${vp9Opt.height}p ditolak sebelum download: ${candidateBytes}b > Rendah ${lowBytes}b")
+            return null
+        }
 
         val outFile = File(destDirectory, "$safeTitle-[$videoId].webm")
         val tempMuxed = File(destDirectory, "$safeTitle-[$videoId].mux.webm.part")
@@ -1343,7 +1416,9 @@ object YoutubeDlManager {
                 outputFile = tempMuxed,
                 muxFormat = MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM,
                 videoMimeChecker = { mime ->
-                    mime.contains("vp9", ignoreCase = true) || mime.contains("vp8", ignoreCase = true)
+                    mime.contains("vp9", ignoreCase = true) ||
+                        mime.contains("av01", ignoreCase = true) ||
+                        mime.contains("vp8", ignoreCase = true)
                 },
                 audioMimeChecker = { mime ->
                     mime.contains("opus", ignoreCase = true) ||
@@ -1400,8 +1475,8 @@ object YoutubeDlManager {
         userAgent: String,
         fallbackVideoKbps: Int,
         fallbackAudioKbps: Int
-    ): Pair<Int, Int> {
-        val fallback = fallbackVideoKbps to fallbackAudioKbps
+    ): EcoTarget {
+        val fallback = EcoTarget(fallbackVideoKbps, fallbackAudioKbps)
         try {
             val lowOpt = resolved.qualityOptions.firstOrNull { it.height <= 240 }
                 ?: resolved.qualityOptions.firstOrNull { it.height <= 360 }
@@ -1421,7 +1496,7 @@ object YoutubeDlManager {
                 "Target Sedang Hemat adaptif: video ${videoKbps}k + audio ${audioKbps}k " +
                     "(estimasi Rendah ${totalBytes}b / ${durationSec}s ≈ ${totalKbps}kbps)"
             )
-            return videoKbps to audioKbps
+            return EcoTarget(videoKbps, audioKbps, totalBytes, lowOpt)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -1465,6 +1540,9 @@ object YoutubeDlManager {
         targetVideoBitrateKbps: Int,
         targetAudioBitrateKbps: Int,
         transcodeHeight: Int,
+        lowStreamBytes: Long?,
+        lowOption: StreamQualityOption?,
+        userAgent: String,
         onProgress: (progress: Float, etaInSeconds: Long, stage: String) -> Unit
     ): File? {
         if (transcodeHeight > 0 && targetVideoBitrateKbps > 0) {
@@ -1493,7 +1571,20 @@ object YoutubeDlManager {
                 Log.w(TAG, "Transcode Sedang Hemat gagal: ${e.message}", e)
                 false
             }
-            if (ok && outFile.exists() && outFile.length() > 0L) {
+            val maxAllowedBytes = lowStreamBytes?.let { (it * 1.10f).toLong() }
+            val outputTooLarge = maxAllowedBytes != null && outFile.length() > maxAllowedBytes
+            if (outputTooLarge) {
+                Log.w(TAG, "Hasil Sedang Hemat ${outFile.length()} b melebihi stream Rendah ${lowStreamBytes} b")
+                DebugLogStore.d(TAG, "Hasil transcode ditolak karena lebih besar dari Rendah, mengunduh stream Rendah sebagai fallback")
+                outFile.delete()
+                val lowFallback = downloadLowFallback(lowOption, userAgent, outFile)
+                if (lowFallback) {
+                    sourceFile.delete()
+                    onProgress(100f, 0L, "Selesai (Rendah sebagai fallback)")
+                    return outFile
+                }
+            }
+            if (ok && !outputTooLarge && outFile.exists() && outFile.length() > 0L) {
                 sourceFile.delete()
                 return outFile
             }
@@ -1511,6 +1602,36 @@ object YoutubeDlManager {
         }
         sourceFile.delete()
         return if (moved && outFile.exists() && outFile.length() > 0L) outFile else null
+    }
+
+    private suspend fun downloadLowFallback(
+        option: StreamQualityOption?,
+        userAgent: String,
+        outFile: File
+    ): Boolean {
+        option ?: return false
+        val videoUrl = option.videoUrl
+        if (!videoUrl.startsWith("http") || videoUrl.contains(".m3u8", true) || videoUrl.contains(".mpd", true)) {
+            return false
+        }
+        val videoTemp = File(outFile.parentFile, "${outFile.name}.low-video.part")
+        val audioTemp = File(outFile.parentFile, "${outFile.name}.low-audio.part")
+        return try {
+            val videoOk = downloadBoundedToFile(videoUrl, userAgent, videoTemp) {}
+            if (!videoOk) return false
+            val audioUrl = option.audioUrl
+            if (audioUrl.isNullOrBlank()) {
+                videoTemp.renameTo(outFile)
+            } else {
+                val audioOk = downloadBoundedToFile(audioUrl, userAgent, audioTemp) {}
+                if (!audioOk) return false
+                val muxed = muxDownloadedStreams(videoTemp, audioTemp, outFile) { }
+                muxed
+            }
+        } finally {
+            videoTemp.delete()
+            audioTemp.delete()
+        }
     }
 
     private fun sanitizeFileTitle(raw: String): String {

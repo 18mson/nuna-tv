@@ -2,28 +2,28 @@
 
 Nuna TV adalah aplikasi pemutar YouTube dan pengelola video offline untuk Android TV maupun ponsel Android dalam satu basis kode Kotlin dan Jetpack Compose. Tampilan dan navigasi menyesuaikan perangkat secara otomatis, mendukung remote D-Pad di TV serta layar sentuh di ponsel tanpa login akun Google.
 
-## Unduh APK (v1.3.14)
+## Unduh APK (v1.3.15)
 
-APK release terbaru (`v1.3.14`, `versionCode = 18`) didistribusikan lewat **GitHub Releases** (bukan file biner APK di dalam repo). Cek daftar rilis di [GitHub Releases](https://github.com/18mson/nuna-tv/releases) dan metadata update in-app di [`releases/latest.json`](releases/latest.json). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
+APK release terbaru (`v1.3.15`, `versionCode = 19`) didistribusikan lewat **GitHub Releases** (bukan file biner APK di dalam repo). Cek daftar rilis di [GitHub Releases](https://github.com/18mson/nuna-tv/releases) dan metadata update in-app di [`releases/latest.json`](releases/latest.json). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
 
 | Target Perangkat | Arsitektur ABI | Ukuran (perkiraan) | Berkas APK |
 | :--- | :--- | :--- | :--- |
-| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | ~3,9 MB | [nuna-tv-v1.3.14-arm64-v8a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.14/nuna-tv-v1.3.14-arm64-v8a.apk) |
-| Android TV dan proyektor 32-bit | `armeabi-v7a` | ~3,9 MB | [nuna-tv-v1.3.14-armeabi-v7a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.14/nuna-tv-v1.3.14-armeabi-v7a.apk) |
+| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | ~3,9 MB | [nuna-tv-v1.3.15-arm64-v8a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.15/nuna-tv-v1.3.15-arm64-v8a.apk) |
+| Android TV dan proyektor 32-bit | `armeabi-v7a` | ~3,9 MB | [nuna-tv-v1.3.15-armeabi-v7a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.15/nuna-tv-v1.3.15-armeabi-v7a.apk) |
 
 Contoh pemasangan melalui ADB (setelah APK diunduh):
 
 ```bash
 # Untuk ponsel Android (arm64-v8a)
-adb install -r nuna-tv-v1.3.14-arm64-v8a.apk
+adb install -r nuna-tv-v1.3.15-arm64-v8a.apk
 
 # Untuk Android TV / proyektor (armeabi-v7a)
-adb -s <IP_TV>:5555 install -r nuna-tv-v1.3.14-armeabi-v7a.apk
+adb -s <IP_TV>:5555 install -r nuna-tv-v1.3.15-armeabi-v7a.apk
 ```
 
-Catatan build: rilis `v1.3.4` sampai `v1.3.14` ditandatangani dengan **debug signing** agar kompatibel untuk update langsung (tanpa uninstall) dari rilis sebelumnya. Konfigurasi `keystore.properties` tetap disiapkan untuk migrasi ke release keystore tetap di rilis berikutnya (migrasi key akan butuh strategi uninstall/reinstall).
+Catatan build: rilis `v1.3.4` sampai `v1.3.15` ditandatangani dengan **debug signing** agar kompatibel untuk update langsung (tanpa uninstall) dari rilis sebelumnya. Konfigurasi `keystore.properties` tetap disiapkan untuk migrasi ke release keystore tetap di rilis berikutnya (migrasi key akan butuh strategi uninstall/reinstall).
 
-Catatan ukuran: APK v1.3.14 saat ini ~3,9 MB per ABI karena migrasi ke jalur cepat murni Kotlin tanpa `youtubedl-android`/FFmpeg (transcode Sedang Hemat memakai Media3 Transformer). Untuk distribusi, unggah APK sebagai aset GitHub Release dan gunakan `releases/latest.json` untuk in-app update.
+Catatan ukuran: APK v1.3.15 saat ini ~3,9 MB per ABI karena migrasi ke jalur cepat murni Kotlin tanpa `youtubedl-android`/FFmpeg (transcode Sedang Hemat memakai Media3 Transformer). Untuk distribusi, unggah APK sebagai aset GitHub Release dan gunakan `releases/latest.json` untuk in-app update.
 
 ## Fitur Utama
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.15] - 2026-12-23
+
+- **Batas direct codec Sedang Hemat dinaikkan menjadi 120% dari ukuran Rendah**: VP9/AV1 480p diberi ruang lebih untuk kualitas gambar, tetapi tetap diprobe sebelum download agar stream yang terlalu besar ditolak tanpa membuang kuota.
+- **Prioritas codec direct diperjelas**: VP9 dipilih sebelum AV1 untuk kompatibilitas Android TV yang lebih luas.
+- **Resolver anonim YouTube Music**: menambahkan percobaan client `WEB_REMIX` dengan fallback ke client anonim lain.
+
 Semua perubahan penting pada proyek Nuna TV dicatat di dokumen ini mengikuti format Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
 ## [1.3.14] - 2026-12-23

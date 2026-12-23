@@ -3,6 +3,7 @@ package com.nunatv.app.downloader
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
+import android.media.MediaExtractor
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -26,11 +27,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 class DownloadService : Service() {
+
+    private data class PendingDownload(val url: String, val resolution: VideoResolution, val dir: File)
+    private val pendingDownloads = ArrayDeque<PendingDownload>()
+    private var drainingQueue = false
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private lateinit var notificationManager: NotificationManager
@@ -69,11 +75,29 @@ class DownloadService : Service() {
         startForegroundWithNotification("Menyiapkan unduhan...", 0)
 
         // Jalankan proses download — simpan job agar bisa dicancel
-        activeDownloadJob = serviceScope.launch {
-            processDownload(videoUrl, resolution, destDir)
-        }
+        synchronized(pendingDownloads) { pendingDownloads.addLast(PendingDownload(videoUrl, resolution, destDir)) }
+        drainQueue()
 
         return START_NOT_STICKY
+    }
+
+    private fun drainQueue() {
+        if (drainingQueue) return
+        drainingQueue = true
+        activeDownloadJob = serviceScope.launch {
+            try {
+                while (true) {
+                    val next = synchronized(pendingDownloads) { pendingDownloads.removeFirstOrNull() } ?: break
+                    processDownload(next.url, next.resolution, next.dir)
+                }
+            } finally {
+                drainingQueue = false
+                activeDownloadJob = null
+                ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                notificationManager.cancel(NOTIFICATION_ID)
+                stopSelf()
+            }
+        }
     }
 
     private fun handleCancel() {
@@ -137,9 +161,7 @@ class DownloadService : Service() {
                     isStorageFull = false
                 )
             )
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            notificationManager.cancel(NOTIFICATION_ID)
-            stopSelf()
+            Log.d(TAG, "Queue melanjutkan item berikutnya setelah kegagalan")
         }
     }
 
@@ -167,15 +189,12 @@ class DownloadService : Service() {
                 !(existing.id == activeRecordId && activeDownloadJob?.isActive == true)
             if (isStaleOrphan && existing != null) {
                 Log.w(TAG, "Membersihkan record unduhan orphan $extractedId (stuck 0%), mencoba ulang.")
-                cleanupPartialFiles(destDir, extractedId)
                 dao.deleteVideoById(existing.id)
             } else if (existing != null && (isCompletedFile ||
                     existing.status == DownloadStatus.DOWNLOADING ||
                     existing.status == DownloadStatus.QUEUED)
             ) {
                 Log.d(TAG, "Video $extractedId sudah ada atau sedang diunduh, melewati duplikat.")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
                 return
             }
         }
@@ -197,7 +216,6 @@ class DownloadService : Service() {
                 )
             )
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
             return
         }
 
@@ -270,29 +288,52 @@ class DownloadService : Service() {
             status = DownloadStatus.DOWNLOADING
         )
 
+        val isAudioOnly = resolution == VideoResolution.AUDIO || resolution == VideoResolution.AUDIO_ONLY
+        val estimate = try {
+            withTimeoutOrNull(15_000L) {
+                YoutubeDlManager.estimateDownloadSize(
+                    applicationContext,
+                    targetUrl,
+                    if (isAudioOnly) 360 else resolution.preferredHeight
+                )
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        if (estimate != null) {
+            dao.updateEstimatedSize(recordId, estimate)
+            updateNotification("Perkiraan ${StorageUtils.formatFileSize(estimate)} • $title", 0, indeterminate = true)
+        }
+
         // 3. Mulai Download — coba jalur cepat langsung (OkHttp HTTP/1.1 IPv4-pinned
         //    + paralel video/audio + native MediaMuxer) sebelum fallback ke yt-dlp.
-        val isAudioOnly = resolution == VideoResolution.AUDIO || resolution == VideoResolution.AUDIO_ONLY
         var usedLowFallback = false
         updateNotification("Mengunduh cepat • $title", 0, indeterminate = true)
-        val fastDownloadedFile = YoutubeDlManager.downloadVideoFast(
-            context = applicationContext,
-            videoUrl = targetUrl,
-            title = title,
-            preferredHeight = if (isAudioOnly) 0 else resolution.preferredHeight,
-            isAudioOnly = isAudioOnly,
-            destDirectory = destDir,
-            targetVideoBitrateKbps = resolution.targetVideoBitrateKbps,
-            targetAudioBitrateKbps = resolution.targetAudioBitrateKbps,
-            transcodeHeight = resolution.transcodeHeight
-        ) { progress, _, stageDesc ->
-            if (stageDesc.contains("Rendah sebagai fallback", ignoreCase = true)) {
-                usedLowFallback = true
+        var fastDownloadedFile: File? = null
+        repeat(3) { attempt ->
+            if (fastDownloadedFile != null) return@repeat
+            fastDownloadedFile = YoutubeDlManager.downloadVideoFast(
+                context = applicationContext,
+                videoUrl = targetUrl,
+                title = title,
+                preferredHeight = if (isAudioOnly) 0 else resolution.preferredHeight,
+                isAudioOnly = isAudioOnly,
+                destDirectory = destDir,
+                targetVideoBitrateKbps = resolution.targetVideoBitrateKbps,
+                targetAudioBitrateKbps = resolution.targetAudioBitrateKbps,
+                transcodeHeight = resolution.transcodeHeight
+            ) { progress, _, stageDesc ->
+                if (stageDesc.contains("Rendah sebagai fallback", ignoreCase = true)) usedLowFallback = true
+                val progressInt = progress.toInt().coerceIn(0, 100)
+                updateNotification("$title • $stageDesc", progressInt, indeterminate = progressInt <= 0 || progressInt >= 94)
+                serviceScope.launch { dao.updateProgress(recordId, progressInt, DownloadStatus.DOWNLOADING) }
             }
-            val progressInt = progress.toInt().coerceIn(0, 100)
-            updateNotification("$title • $stageDesc", progressInt, indeterminate = progressInt <= 0 || progressInt >= 94)
-            serviceScope.launch {
-                dao.updateProgress(recordId, progressInt, DownloadStatus.DOWNLOADING)
+            if (fastDownloadedFile == null) {
+                val reason = YoutubeDlManager.lastResolveError.orEmpty()
+                val retryable = reason.contains("HTTP 403", true) ||
+                    reason.contains("HTTP 429", true) || reason.contains("timeout", true) ||
+                    reason.contains("network", true)
+                if (retryable && attempt < 2) delay((attempt + 1) * 1500L) else return@repeat
             }
         }
 
@@ -300,13 +341,21 @@ class DownloadService : Service() {
             Log.d(TAG, "Fast direct download selesai untuk $videoId: ${fastDownloadedFile.name} (${fastDownloadedFile.length()} bytes)")
             Result.success(fastDownloadedFile)
         } else {
-            cleanupPartialFiles(destDir, videoId)
             val reason = YoutubeDlManager.lastResolveError?.takeIf { it.isNotBlank() }
                 ?: "Gagal mengunduh stream video langsung (format tidak didukung atau koneksi terputus)"
             // Login YouTube adalah opsi tambahan, bukan prasyarat download.
             // Jangan mengubah error anonim menjadi instruksi login karena visitorData
             // dan client anonim tetap dicoba oleh resolver.
-            Result.failure(Exception(reason))
+            val friendlyReason = when {
+                reason.contains("LOGIN_REQUIRED", true) || reason.contains("not a bot", true) ->
+                    "YouTube menolak akses anonim untuk video ini. Coba lagi nanti atau gunakan sesi YouTube."
+                reason.contains("UNPLAYABLE", true) || reason.contains("not available", true) ->
+                    "Video tidak tersedia dari server YouTube saat ini."
+                reason.contains("HTTP 429", true) ->
+                    "YouTube sedang membatasi permintaan. Tunggu beberapa saat lalu coba lagi."
+                else -> reason
+            }
+            Result.failure(Exception(friendlyReason))
         }
 
         // 4. Update Database Sesuai Hasil
@@ -356,14 +405,16 @@ class DownloadService : Service() {
                 dao.markCompleted(
                     id = recordId,
                     filePath = downloadedFile.absolutePath,
-                    fileSize = downloadedFile.length()
+                    fileSize = downloadedFile.length(),
+                    codec = detectCodec(downloadedFile)
                 )
+                val subtitlePath = downloadSubtitle(videoId, info?.subtitleUrl, destDir)
+                if (!subtitlePath.isNullOrBlank()) dao.updateSubtitlePath(recordId, subtitlePath)
                 showCompletedNotification(finalTitle)
             },
             onFailure = { error ->
                 Log.e(TAG, "Download gagal: ${error.message}", error)
                 // Hapus otomatis record dari Room Database dan bersihkan file parsial/temp jika gagal
-                cleanupPartialFiles(destDir, videoId)
                 dao.deleteVideoById(recordId)
 
                 val errMsg = error.message ?: ""
@@ -393,9 +444,50 @@ class DownloadService : Service() {
         )
 
         // Selesai: hapus notifikasi progres download agar tidak menempel di panel notifikasi
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        notificationManager.cancel(NOTIFICATION_ID)
-        stopSelf()
+        // Foreground service tetap hidup sampai drainQueue menghabiskan antrean.
+    }
+
+    private fun detectCodec(file: File): String {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            val codecs = (0 until extractor.trackCount).mapNotNull { index ->
+                extractor.getTrackFormat(index).getString(android.media.MediaFormat.KEY_MIME)
+            }
+            codecs.joinToString("+") { mime ->
+                when {
+                    mime.contains("av01", true) -> "AV1"
+                    mime.contains("vp9", true) -> "VP9"
+                    mime.contains("hevc", true) -> "HEVC"
+                    mime.contains("avc", true) -> "H.264"
+                    mime.contains("opus", true) -> "Opus"
+                    mime.contains("mp4a", true) -> "AAC"
+                    else -> mime.substringAfter('/').uppercase()
+                }
+            }
+        } catch (_: Throwable) {
+            ""
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun downloadSubtitle(videoId: String, url: String?, destDir: File): String? {
+        if (url.isNullOrBlank()) return null
+        return try {
+            val subtitleFile = File(destDir, "$videoId.id.vtt")
+            val subtitleUrl = if (url.contains("fmt=")) url else "$url&fmt=vtt"
+            val request = Request.Builder().url(subtitleUrl).get().build()
+            FastHttpClient.fastApiClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val text = response.body?.string().orEmpty()
+                if (text.isBlank()) return null
+                subtitleFile.writeText(text)
+                subtitleFile.absolutePath
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun startForegroundWithNotification(title: String, progress: Int) {

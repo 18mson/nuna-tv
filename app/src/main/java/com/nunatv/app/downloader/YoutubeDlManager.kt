@@ -63,6 +63,7 @@ data class ResolvedYoutubeVideo(
     val vp9Options: List<StreamQualityOption> = emptyList(),
     val isLive: Boolean = false,
     val userAgent: String? = null
+    ,val subtitleUrl: String? = null
 )
 
 // Metadata ringan untuk kartu unduhan, diambil tanpa menjalankan yt-dlp.
@@ -74,6 +75,7 @@ data class FastVideoInfo(
     val durationSeconds: Long,
     val categories: List<String> = emptyList(),
     val tags: List<String> = emptyList()
+    ,val subtitleUrl: String? = null
 )
 
 /**
@@ -87,6 +89,16 @@ internal data class PlayerRefusal(
 ) {
     fun isBotCheck(): Boolean =
         status == "LOGIN_REQUIRED" && reason.contains("not a bot", ignoreCase = true)
+}
+
+internal enum class ResolveFailureKind { BOT_CHECK, NOT_AVAILABLE, HTTP, NETWORK, NO_FORMAT }
+
+internal fun classifyResolveFailure(message: String): ResolveFailureKind = when {
+    message.contains("LOGIN_REQUIRED", true) || message.contains("not a bot", true) -> ResolveFailureKind.BOT_CHECK
+    message.contains("UNPLAYABLE", true) || message.contains("not available", true) -> ResolveFailureKind.NOT_AVAILABLE
+    Regex("HTTP\\s+\\d+").containsMatchIn(message) -> ResolveFailureKind.HTTP
+    message.contains("timeout", true) || message.contains("network", true) -> ResolveFailureKind.NETWORK
+    else -> ResolveFailureKind.NO_FORMAT
 }
 
 private val VISITOR_DATA_REGEX = Regex(""""VISITOR_DATA"\s*:\s*"([^"]+)"""")
@@ -473,6 +485,27 @@ object YoutubeDlManager {
             osName = "Windows",
             osVersion = "10"
         ),
+        InnertubeClientSpec(
+            clientName = "WEB",
+            clientId = "1",
+            clientVersion = "2.20260218.01.00",
+            userAgent = MUSIC_CHROME_UA,
+            deviceMake = "",
+            deviceModel = "",
+            osName = "Windows",
+            osVersion = "10"
+        ),
+        InnertubeClientSpec(
+            clientName = "MWEB",
+            clientId = "2",
+            clientVersion = "2.20260218.01.00",
+            userAgent = MUSIC_CHROME_UA,
+            deviceMake = "Google",
+            deviceModel = "Pixel 8",
+            osName = "Android",
+            osVersion = "14",
+            androidSdkVersion = 34
+        ),
         // Client utama ym-port: URL adaptif polos tanpa cipher dan tanpa PO token.
         InnertubeClientSpec(
             clientName = "VISIONOS",
@@ -556,6 +589,15 @@ object YoutubeDlManager {
         } else {
             "timeout jalur cepat"
         }
+        val failureKinds = clientErrors
+            .map { classifyResolveFailure(it).name }
+            .distinct()
+            .joinToString(",")
+        DebugLogStore.d(
+            TAG,
+            "Resolve gagal video=$videoId client=${clientNames?.joinToString(",") ?: "anonymous-all"} " +
+                "kategori=${failureKinds.ifBlank { "NO_FORMAT" }} session=${hasYoutubeSession()}"
+        )
         Log.w(TAG, "Semua client jalur cepat gagal untuk $videoId: $lastResolveError")
         return null
     }
@@ -743,6 +785,12 @@ object YoutubeDlManager {
 
             val videoDetails = root.optJSONObject("videoDetails")
             val streamingData = root.optJSONObject("streamingData") ?: return null
+            val subtitleUrl = root.optJSONObject("captions")
+                ?.optJSONObject("playerCaptionsTracklistRenderer")
+                ?.optJSONArray("captionTracks")
+                ?.optJSONObject(0)
+                ?.optString("baseUrl", "")
+                ?.takeIf { it.isNotBlank() }
             val isLive = videoDetails?.optBoolean("isLiveContent", false) == true &&
                 (videoDetails.optString("lengthSeconds", "0").toLongOrNull() ?: 0L) == 0L
 
@@ -762,6 +810,7 @@ object YoutubeDlManager {
                     qualityOptions = listOf(liveOpt),
                     isLive = true,
                     userAgent = userAgent
+                    ,subtitleUrl = subtitleUrl
                 )
             }
 
@@ -945,6 +994,7 @@ object YoutubeDlManager {
                 vp9Options = vp9Options,
                 isLive = isLive,
                 userAgent = userAgent
+                ,subtitleUrl = subtitleUrl
             )
         } catch (e: Throwable) {
             onError?.invoke(e.javaClass.simpleName)
@@ -1015,7 +1065,8 @@ object YoutubeDlManager {
                         title = resolved.title,
                         uploader = resolved.channel,
                         thumbnailUrl = resolved.thumbnailUrl,
-                        durationSeconds = parseDurationTextToSeconds(resolved.durationText)
+                        durationSeconds = parseDurationTextToSeconds(resolved.durationText),
+                        subtitleUrl = resolved.subtitleUrl
                     )
                 }
 
@@ -1112,6 +1163,10 @@ object YoutubeDlManager {
                 ?.optJSONObject("playerMicroformatRenderer")
                 ?.optString("category", "")
                 .orEmpty()
+            val subtitleUrl = root.optJSONObject("captions")
+                ?.optJSONObject("playerCaptionsTracklistRenderer")
+                ?.optJSONArray("captionTracks")?.optJSONObject(0)
+                ?.optString("baseUrl", "")?.takeIf { it.isNotBlank() }
 
             FastVideoInfo(
                 id = details.optString("videoId", videoId).ifBlank { videoId },
@@ -1123,7 +1178,8 @@ object YoutubeDlManager {
                 durationSeconds = details.optString("lengthSeconds", "0").toLongOrNull()
                     ?.coerceAtLeast(0L) ?: 0L,
                 categories = if (category.isNotBlank()) listOf(category) else emptyList(),
-                tags = tags
+                tags = tags,
+                subtitleUrl = subtitleUrl
             )
         } catch (e: Throwable) {
             Log.w(TAG, "Fast video info ($clientName) gagal untuk $videoId: ${e.message}")
@@ -1327,6 +1383,29 @@ object YoutubeDlManager {
         }
     }
 
+    /** Mengambil estimasi ukuran gabungan video dan audio tanpa mengunduh isi stream. */
+    suspend fun estimateDownloadSize(
+        context: Context,
+        videoUrl: String,
+        preferredHeight: Int
+    ): Long? = withContext(Dispatchers.IO) {
+        val videoId = extractVideoId(cleanUrl(videoUrl)) ?: return@withContext null
+        val resolved = resolveViaInnertubePlayerFast(
+            videoId = videoId,
+            preferredHeight = preferredHeight.coerceAtLeast(240),
+            context = context
+        ) ?: return@withContext null
+        val option = resolved.qualityOptions
+            .filter { it.height <= preferredHeight }
+            .maxByOrNull { it.height }
+            ?: resolved.qualityOptions.minByOrNull { it.height }
+            ?: return@withContext null
+        val agent = resolved.userAgent ?: FAST_INNERTUBE_CLIENTS.first().userAgent
+        val videoBytes = probeContentLength(option.videoUrl, agent) ?: return@withContext null
+        val audioBytes = option.audioUrl?.let { probeContentLength(it, agent) } ?: 0L
+        (videoBytes + audioBytes).takeIf { it > 0L }
+    }
+
     /**
      * Percobaan jalur Sedang Hemat tanpa transcode: unduh stream VP9/AV1 + audio
      * ≤[targetHeight] apa adanya dan mux menjadi WebM. Mengembalikan file
@@ -1403,8 +1482,8 @@ object YoutubeDlManager {
                 vJob.await() to aJob.await()
             }
             if (!videoOk || !audioOk) {
-                tempVideo.delete()
-                tempAudio.delete()
+                // File .part dipertahankan agar retry dapat melanjutkan byte
+                // terakhir yang sudah diterima.
                 DebugLogStore.d(TAG, "Download VP9 langsung gagal, lanjut jalur transcode")
                 return null
             }
@@ -1629,8 +1708,13 @@ object YoutubeDlManager {
                 muxed
             }
         } finally {
-            videoTemp.delete()
-            audioTemp.delete()
+            // Pertahankan .part yang belum selesai agar percobaan berikutnya
+            // dapat melanjutkan dari byte terakhir. File temporary dibersihkan
+            // setelah output final berhasil dibuat.
+            if (outFile.exists() && outFile.length() > 0L) {
+                videoTemp.delete()
+                audioTemp.delete()
+            }
         }
     }
 
@@ -1661,11 +1745,15 @@ object YoutubeDlManager {
             .build()
 
         var totalBytes = -1L
-        var downloaded = 0L
+        var downloaded = dest.length().coerceAtLeast(0L)
         var lastReportAt = 0L
 
-        FileOutputStream(dest, false).use { out ->
-            FastHttpClient.client.newCall(reqFirst).execute().use { resp ->
+        FileOutputStream(dest, downloaded > 0L).use { out ->
+            val firstEnd = downloaded + DOWNLOAD_CHUNK_BYTES - 1
+            val firstRequest = reqFirst.newBuilder()
+                .header("Range", "bytes=$downloaded-$firstEnd")
+                .build()
+            FastHttpClient.client.newCall(firstRequest).execute().use { resp ->
                 if (!resp.isSuccessful && resp.code != 206) {
                     Log.w(TAG, "Fast download chunk awal HTTP ${resp.code}")
                     return false
@@ -1676,8 +1764,9 @@ object YoutubeDlManager {
                 }
                 if (totalBytes <= 0L) {
                     val cl = resp.header("Content-Length")?.toLongOrNull() ?: -1L
-                    if (resp.code == 200 && cl > 0L) totalBytes = cl
+                    if (resp.code == 200 && cl > 0L) totalBytes = if (downloaded > 0L) downloaded + cl else cl
                 }
+                if (downloaded > 0L && resp.code == 200) return false
                 val body = resp.body ?: return false
                 val buffer = ByteArray(64 * 1024)
                 body.byteStream().use { input ->

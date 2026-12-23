@@ -210,11 +210,21 @@ fun VideoItemCard(
                         val subtitleText = when (video.status) {
                             DownloadStatus.COMPLETED -> buildString {
                                 append(StorageUtils.formatFileSize(video.fileSize))
+                                if (video.codec.isNotBlank()) append(" • ${video.codec}")
                                 if (downloadDate.isNotBlank()) append(" • Diunduh $downloadDate")
                             }
-                            DownloadStatus.DOWNLOADING -> "Mengunduh ${video.progress}%"
-                            DownloadStatus.FAILED -> "Gagal"
-                            DownloadStatus.QUEUED -> "Menunggu"
+                            DownloadStatus.DOWNLOADING -> buildString {
+                                append("Mengunduh ${video.progress}%")
+                                if (video.estimatedSize > 0L) {
+                                    append(" • ~${StorageUtils.formatFileSize(video.estimatedSize)}")
+                                }
+                            }
+                            DownloadStatus.FAILED -> if (video.estimatedSize > 0L) {
+                                "Gagal • ~${StorageUtils.formatFileSize(video.estimatedSize)}"
+                            } else "Gagal"
+                            DownloadStatus.QUEUED -> if (video.estimatedSize > 0L) {
+                                "Menunggu • ~${StorageUtils.formatFileSize(video.estimatedSize)}"
+                            } else "Menunggu"
                         }
                         Text(
                             text = subtitleText,

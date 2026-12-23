@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -125,6 +126,10 @@ fun HomeScreen(
     var videoForOptions by remember { mutableStateOf<DownloadedVideoEntity?>(null) }
     var videoToEditCategory by remember { mutableStateOf<DownloadedVideoEntity?>(null) }
     var videoToDelete by remember { mutableStateOf<DownloadedVideoEntity?>(null) }
+    var videoForPlaylist by remember { mutableStateOf<DownloadedVideoEntity?>(null) }
+    var showPlaylistDialog by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
+    val playlists by viewModel.playlists.collectAsState()
 
     val completedVideos = remember(videos) {
         videos.filter { it.status == DownloadStatus.COMPLETED && it.localFilePath.isNotEmpty() }
@@ -713,6 +718,20 @@ fun HomeScreen(
                     }
 
                     Button(
+                        onClick = { videoForPlaylist = targetVideo; videoForOptions = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E2E)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().dpadFocusable(
+                            shape = RoundedCornerShape(8.dp), style = FocusStyle.CTA,
+                            onClick = { videoForPlaylist = targetVideo; videoForOptions = null }
+                        )
+                    ) {
+                        Icon(Icons.Default.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Tambahkan ke Playlist")
+                    }
+
+                    Button(
                         onClick = {
                             videoForOptions = null
                             videoToEditCategory = targetVideo
@@ -779,6 +798,48 @@ fun HomeScreen(
                 }
             },
             containerColor = Color(0xFF1E1E1E)
+        )
+    }
+
+    videoForPlaylist?.let { targetVideo ->
+        AlertDialog(
+            onDismissRequest = { videoForPlaylist = null },
+            title = { Text("Tambahkan ke Playlist") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (playlists.isEmpty()) Text("Belum ada playlist lokal.")
+                    playlists.forEach { playlist ->
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.addToPlaylist(playlist.id, targetVideo)
+                                videoForPlaylist = null
+                                Toast.makeText(context, "Ditambahkan ke ${playlist.name}", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth().dpadFocusable(
+                                shape = RoundedCornerShape(8.dp), style = FocusStyle.CTA,
+                                onClick = { viewModel.addToPlaylist(playlist.id, targetVideo); videoForPlaylist = null }
+                            )
+                        ) { Text(playlist.name) }
+                    }
+                    OutlinedTextField(
+                        value = newPlaylistName,
+                        onValueChange = { newPlaylistName = it },
+                        label = { Text("Playlist baru") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.createPlaylist(newPlaylistName)
+                            newPlaylistName = ""
+                        },
+                        enabled = newPlaylistName.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Buat Playlist") }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { videoForPlaylist = null }) { Text("Tutup") } }
         )
     }
 

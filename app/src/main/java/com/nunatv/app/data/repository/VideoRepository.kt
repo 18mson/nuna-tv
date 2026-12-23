@@ -17,6 +17,7 @@ class VideoRepository(private val videoDao: VideoDao) {
     suspend fun recordPlay(id: Long) = videoDao.incrementPlayCount(id)
 
     suspend fun updateCategory(id: Long, category: String) = videoDao.updateCategory(id, category)
+    suspend fun getVideosByIds(ids: List<Long>) = videoDao.getVideosByIds(ids)
 
     suspend fun deleteVideo(video: DownloadedVideoEntity) {
         // Hapus file fisik jika ada

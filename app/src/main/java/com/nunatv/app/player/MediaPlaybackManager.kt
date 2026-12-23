@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -520,7 +521,20 @@ object MediaPlaybackManager {
         }
 
         try {
-            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(localFile)))
+            val mediaBuilder = MediaItem.Builder().setUri(Uri.fromFile(localFile))
+            val subtitleFile = video.subtitlePath.takeIf { it.isNotBlank() }?.let(::File)
+            if (subtitleFile?.exists() == true) {
+                mediaBuilder.setSubtitleConfigurations(
+                    listOf(
+                        MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(subtitleFile))
+                            .setMimeType(MimeTypes.TEXT_VTT)
+                            .setLanguage("id")
+                            .setLabel("Subtitle")
+                            .build()
+                    )
+                )
+            }
+            player.setMediaItem(mediaBuilder.build())
             if (resumeMs > 0L) {
                 player.seekTo(resumeMs)
             }

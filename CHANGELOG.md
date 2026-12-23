@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.16] - 2026-12-23
+
+- **Playlist lokal**: buat playlist, tambahkan video offline dari dialog opsi video, simpan urutan item, dan hapus playlist melalui Room.
+- **Subtitle offline**: caption pertama yang tersedia dari YouTube disimpan sebagai WebVTT dan dimuat saat video lokal diputar.
+- **Pembersihan storage**: Settings menyediakan pembersihan file sementara `.part`, `.temp`, dan `.ytdl` dari lokasi download serta cache aplikasi.
+- **Migration database**: metadata subtitle dan tabel playlist lokal dimigrasikan tanpa menghapus data lama.
+
 ## [1.3.15] - 2026-12-23
 
 - **Batas direct codec Sedang Hemat dinaikkan menjadi 120% dari ukuran Rendah**: VP9/AV1 480p diberi ruang lebih untuk kualitas gambar, tetapi tetap diprobe sebelum download agar stream yang terlalu besar ditolak tanpa membuang kuota.

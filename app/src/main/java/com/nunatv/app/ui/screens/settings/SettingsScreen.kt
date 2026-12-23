@@ -123,6 +123,7 @@ fun SettingsScreen(
     val preferredAbi = remember { AppUpdateManager.getPreferredAbi() }
     val currentVersionName = remember { AppUpdateManager.getCurrentVersionName() }
     val currentVersionCode = remember { AppUpdateManager.getCurrentVersionCode() }
+    var isOperatingStorage by remember { mutableStateOf(false) }
 
     val colorScheme = MaterialTheme.colorScheme
 
@@ -575,10 +576,29 @@ fun SettingsScreen(
             downloadPath = downloadPath
         )
 
+        OutlinedButton(
+            onClick = {
+                if (isOperatingStorage) return@OutlinedButton
+                isOperatingStorage = true
+                coroutineScope.launch {
+                    val count = StorageUtils.cleanTemporaryFiles(context)
+                    isOperatingStorage = false
+                    Toast.makeText(context, "File sementara dibersihkan: $count", Toast.LENGTH_SHORT).show()
+                }
+            },
+            enabled = !isOperatingStorage,
+            modifier = Modifier.fillMaxWidth().dpadFocusable(
+                shape = RoundedCornerShape(14.dp), style = FocusStyle.PILL, hasOwnFocusable = true
+            )
+        ) {
+            Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Bersihkan File Sementara", fontSize = 12.sp)
+        }
+
         Spacer(modifier = Modifier.height(12.dp))
 
         // Fitur Backup / Aman dari Uninstall
-        var isOperatingStorage by remember { mutableStateOf(false) }
         val database = remember(context) { NunaDatabase.getInstance(context) }
 
         Card(

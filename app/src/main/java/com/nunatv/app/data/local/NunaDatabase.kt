@@ -9,14 +9,15 @@ import androidx.room.TypeConverters
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [DownloadedVideoEntity::class, SubscribedChannelEntity::class],
-    version = 3,
+    entities = [DownloadedVideoEntity::class, SubscribedChannelEntity::class, LocalPlaylistEntity::class, LocalPlaylistItemEntity::class],
+    version = 6,
     exportSchema = false
 )
 abstract class NunaDatabase : RoomDatabase() {
 
     abstract fun videoDao(): VideoDao
     abstract fun channelDao(): ChannelDao
+    abstract fun playlistDao(): PlaylistDao
 
     companion object {
         @Volatile
@@ -46,6 +47,25 @@ abstract class NunaDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE downloaded_videos ADD COLUMN codec TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE downloaded_videos ADD COLUMN estimatedSize INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS local_playlists (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, createdAt INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS local_playlist_items (playlistId INTEGER NOT NULL, videoId INTEGER NOT NULL, position INTEGER NOT NULL, addedAt INTEGER NOT NULL, PRIMARY KEY(playlistId, videoId))")
+            }
+        }
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE downloaded_videos ADD COLUMN subtitlePath TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): NunaDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -53,7 +73,7 @@ abstract class NunaDatabase : RoomDatabase() {
                     NunaDatabase::class.java,
                     "nuna_tv.db"
                 )
-                    .addMigrations(MIGRATION_1_3, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_3, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

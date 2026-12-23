@@ -3,6 +3,9 @@ package com.nunatv.app.ui.screens.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nunatv.app.data.local.DownloadedVideoEntity
+import com.nunatv.app.data.local.LocalPlaylistEntity
+import com.nunatv.app.data.local.LocalPlaylistItemEntity
+import com.nunatv.app.data.local.PlaylistDao
 import com.nunatv.app.data.preferences.AppPreferences
 import com.nunatv.app.data.repository.VideoRepository
 import com.nunatv.app.util.CategoryDetector
@@ -16,7 +19,8 @@ import kotlinx.coroutines.launch
 
 class HomeViewModel(
     private val repository: VideoRepository,
-    private val appPreferences: AppPreferences
+    private val appPreferences: AppPreferences,
+    private val playlistDao: PlaylistDao
 ) : ViewModel() {
 
     val videos: StateFlow<List<DownloadedVideoEntity>> = repository.allVideos
@@ -32,6 +36,30 @@ class HomeViewModel(
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = setOf("Umum", "Musik", "Gaming", "Edukasi")
         )
+
+    val playlists: StateFlow<List<LocalPlaylistEntity>> = playlistDao.getAll().stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+
+    suspend fun playlistVideos(playlistId: Long): List<DownloadedVideoEntity> {
+        val ids = playlistDao.listItems(playlistId).map { it.videoId }
+        val byId = repository.getVideosByIds(ids).associateBy { it.id }
+        return ids.mapNotNull { byId[it] }
+    }
+
+    fun createPlaylist(name: String) = viewModelScope.launch {
+        if (name.isNotBlank()) playlistDao.insert(LocalPlaylistEntity(name = name.trim()))
+    }
+
+    fun addToPlaylist(playlistId: Long, video: DownloadedVideoEntity) = viewModelScope.launch {
+        val next = playlistDao.listItems(playlistId).maxOfOrNull { it.position }?.plus(1) ?: 0
+        playlistDao.addItem(LocalPlaylistItemEntity(playlistId, video.id, next))
+    }
+
+    fun deletePlaylist(playlistId: Long) = viewModelScope.launch {
+        playlistDao.deleteItems(playlistId)
+        playlistDao.delete(playlistId)
+    }
 
     private val _selectedCategory = MutableStateFlow("Semua")
     val selectedCategory: StateFlow<String> = _selectedCategory.asStateFlow()

@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
         val app = application as NunaTvApplication
         val repository = VideoRepository(app.database.videoDao())
         val appPreferences = AppPreferences(this)
-        val homeViewModel = HomeViewModel(repository, appPreferences)
+        val homeViewModel = HomeViewModel(repository, appPreferences, app.database.playlistDao())
         val youtubeViewModel = YoutubeViewModel(applicationContext, appPreferences)
 
         setContent {

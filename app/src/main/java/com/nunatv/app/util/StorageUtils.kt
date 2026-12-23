@@ -32,6 +32,19 @@ object StorageUtils {
     // Ambang peringatan warna merah/kuning pada bar penyimpanan (400 MB)
     const val LOW_STORAGE_THRESHOLD_BYTES = 400L * 1024L * 1024L
 
+    suspend fun cleanTemporaryFiles(context: Context): Int = withContext(Dispatchers.IO) {
+        val roots = listOf(getDefaultDownloadDir(context), getPublicDownloadDir(), context.cacheDir)
+        var count = 0
+        roots.forEach { root ->
+            root.listFiles()?.forEach { file ->
+                if (file.isFile && (file.name.endsWith(".part") || file.name.endsWith(".temp") || file.name.endsWith(".ytdl"))) {
+                    if (file.delete()) count++
+                }
+            }
+        }
+        count
+    }
+
     /**
      * Mengambil direktori penyimpanan default untuk video Nuna TV.
      * Menggunakan direktori Scoped Storage Downloads aplikasi.

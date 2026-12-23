@@ -23,6 +23,9 @@ interface VideoDao {
     @Query("SELECT * FROM downloaded_videos WHERE videoId = :videoId LIMIT 1")
     suspend fun getVideoByVideoId(videoId: String): DownloadedVideoEntity?
 
+    @Query("SELECT * FROM downloaded_videos WHERE id IN (:ids)")
+    suspend fun getVideosByIds(ids: List<Long>): List<DownloadedVideoEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVideo(video: DownloadedVideoEntity): Long
 
@@ -44,8 +47,14 @@ interface VideoDao {
         status: DownloadStatus
     )
 
-    @Query("UPDATE downloaded_videos SET localFilePath = :filePath, fileSize = :fileSize, status = 'COMPLETED', progress = 100 WHERE id = :id")
-    suspend fun markCompleted(id: Long, filePath: String, fileSize: Long)
+    @Query("UPDATE downloaded_videos SET localFilePath = :filePath, fileSize = :fileSize, codec = :codec, status = 'COMPLETED', progress = 100 WHERE id = :id")
+    suspend fun markCompleted(id: Long, filePath: String, fileSize: Long, codec: String)
+
+    @Query("UPDATE downloaded_videos SET estimatedSize = :size WHERE id = :id")
+    suspend fun updateEstimatedSize(id: Long, size: Long)
+
+    @Query("UPDATE downloaded_videos SET subtitlePath = :path WHERE id = :id")
+    suspend fun updateSubtitlePath(id: Long, path: String)
 
     @Query("UPDATE downloaded_videos SET status = 'FAILED' WHERE id = :id")
     suspend fun markFailed(id: Long)

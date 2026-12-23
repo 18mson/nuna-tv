@@ -2,28 +2,28 @@
 
 Nuna TV adalah aplikasi pemutar YouTube dan pengelola video offline untuk Android TV maupun ponsel Android dalam satu basis kode Kotlin dan Jetpack Compose. Tampilan dan navigasi menyesuaikan perangkat secara otomatis, mendukung remote D-Pad di TV serta layar sentuh di ponsel tanpa login akun Google.
 
-## Unduh APK (v1.3.15)
+## Unduh APK (v1.3.16)
 
-APK release terbaru (`v1.3.15`, `versionCode = 19`) didistribusikan lewat **GitHub Releases** (bukan file biner APK di dalam repo). Cek daftar rilis di [GitHub Releases](https://github.com/18mson/nuna-tv/releases) dan metadata update in-app di [`releases/latest.json`](releases/latest.json). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
+APK release terbaru (`v1.3.16`, `versionCode = 20`) didistribusikan lewat **GitHub Releases** (bukan file biner APK di dalam repo). Cek daftar rilis di [GitHub Releases](https://github.com/18mson/nuna-tv/releases) dan metadata update in-app di [`releases/latest.json`](releases/latest.json). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
 
 | Target Perangkat | Arsitektur ABI | Ukuran (perkiraan) | Berkas APK |
 | :--- | :--- | :--- | :--- |
-| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | ~3,9 MB | [nuna-tv-v1.3.15-arm64-v8a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.15/nuna-tv-v1.3.15-arm64-v8a.apk) |
-| Android TV dan proyektor 32-bit | `armeabi-v7a` | ~3,9 MB | [nuna-tv-v1.3.15-armeabi-v7a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.15/nuna-tv-v1.3.15-armeabi-v7a.apk) |
+| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | ~3,9 MB | [nuna-tv-v1.3.16-arm64-v8a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.16/nuna-tv-v1.3.16-arm64-v8a.apk) |
+| Android TV dan proyektor 32-bit | `armeabi-v7a` | ~3,9 MB | [nuna-tv-v1.3.16-armeabi-v7a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.16/nuna-tv-v1.3.16-armeabi-v7a.apk) |
 
 Contoh pemasangan melalui ADB (setelah APK diunduh):
 
 ```bash
 # Untuk ponsel Android (arm64-v8a)
-adb install -r nuna-tv-v1.3.15-arm64-v8a.apk
+adb install -r nuna-tv-v1.3.16-arm64-v8a.apk
 
 # Untuk Android TV / proyektor (armeabi-v7a)
-adb -s <IP_TV>:5555 install -r nuna-tv-v1.3.15-armeabi-v7a.apk
+adb -s <IP_TV>:5555 install -r nuna-tv-v1.3.16-armeabi-v7a.apk
 ```
 
-Catatan build: rilis `v1.3.4` sampai `v1.3.15` ditandatangani dengan **debug signing** agar kompatibel untuk update langsung (tanpa uninstall) dari rilis sebelumnya. Konfigurasi `keystore.properties` tetap disiapkan untuk migrasi ke release keystore tetap di rilis berikutnya (migrasi key akan butuh strategi uninstall/reinstall).
+Catatan build: rilis `v1.3.4` sampai `v1.3.16` ditandatangani dengan **debug signing** agar kompatibel untuk update langsung (tanpa uninstall) dari rilis sebelumnya. Konfigurasi `keystore.properties` tetap disiapkan untuk migrasi ke release keystore tetap di rilis berikutnya (migrasi key akan butuh strategi uninstall/reinstall).
 
-Catatan ukuran: APK v1.3.15 saat ini ~3,9 MB per ABI karena migrasi ke jalur cepat murni Kotlin tanpa `youtubedl-android`/FFmpeg (transcode Sedang Hemat memakai Media3 Transformer). Untuk distribusi, unggah APK sebagai aset GitHub Release dan gunakan `releases/latest.json` untuk in-app update.
+Catatan ukuran: APK v1.3.16 saat ini ~3,9 MB per ABI karena migrasi ke jalur cepat murni Kotlin tanpa `youtubedl-android`/FFmpeg (transcode Sedang Hemat memakai Media3 Transformer). Untuk distribusi, unggah APK sebagai aset GitHub Release dan gunakan `releases/latest.json` untuk in-app update.
 
 ## Fitur Utama
 
@@ -53,7 +53,7 @@ Catatan ukuran: APK v1.3.15 saat ini ~3,9 MB per ABI karena migrasi ke jalur cep
 - **Tingkatan Resolusi Unduhan Adaptif**:
   - **Tinggi**: 1080p - 2K (memilih kualitas terbaik yang tersedia).
   - **Sedang**: 720p - 480p (keseimbangan kualitas dan ukuran).
-  - **Sedang Hemat**: 480p yang di-encode ulang (transcode Media3 setelah unduhan selesai; HEVC bila encoder hardware tersedia, fallback H.264) dengan target bitrate adaptif per-video yang diestimasi dari ukuran stream Rendah-nya sendiri, sehingga ukuran file akhir menempel ke Rendah untuk durasi yang sama; bila stream VP9 tersedia dari YouTube, file diunduh langsung sebagai WebM tanpa transcode. Bila transcode gagal di perangkat, file sumber tetap disimpan apa adanya.
+  - **Sedang Hemat**: memilih stream VP9/AV1 360p-480p secara langsung bila tersedia dan ukurannya tidak lebih dari 120% stream Rendah, lalu memakai WebM tanpa transcode. Jika tidak tersedia, aplikasi memakai transcode Media3 480p, HEVC bila encoder hardware tersedia, lalu fallback H.264 atau Rendah bila hasil terlalu besar. Login YouTube bersifat opsional.
   - **Rendah**: 360p - 240p (hemat kuota dan memori).
   - **Audio Saja**: mengekstrak format audio terbaik (M4A/MP3).
 - **Hidden Setting (Easter Egg)**: Ketuk 5x pada opsi resolusi unduhan untuk beralih antara tingkatan adaptif dan rincian angka resolusi manual (1080p, 720p, 480p, 360p, 240p, Audio), dan ketuk 5x lagi untuk kembali.
@@ -65,10 +65,10 @@ Catatan ukuran: APK v1.3.15 saat ini ~3,9 MB per ABI karena migrasi ke jalur cep
 
 ## Teknologi yang Digunakan
 
-- Bahasa & UI: Kotlin `2.3.21` (built-in Kotlin AGP 9), Jetpack Compose BOM `2026.12.00`, Material 3 Expressive, Compose for TV `1.1.0`/`1.0.0`, minSdk `24`, targetSdk `35`, compileSdk `37` (minor `1`)
+- Bahasa & UI: Kotlin built-in AGP 9, Jetpack Compose BOM `2026.12.00`, Material 3 Expressive, Compose for TV `1.1.0`/`1.0.0`, minSdk `24`, targetSdk `35`, compileSdk `37` (minor `1`)
 - Pemutar media: AndroidX Media3 ExoPlayer, HLS, DASH & UI `1.11.1`, serta AndroidX Media Compat `1.8.0`
 - Penyimpanan & preferensi: Room `2.8.5` (KSP) dan DataStore Preferences `1.3.0`
-- Ekstraktor & pengunduh video: `youtubedl-android` & FFmpeg `0.18.1` (terbaru yang tersedia; binary yt-dlp di dalamnya diperbarui otomatis saat runtime)
+- Ekstraktor & pengunduh video: resolver Innertube native Kotlin, OkHttp HTTP/1.1 IPv4-first, Android MediaMuxer, dan Media3 Transformer. FFmpeg serta `youtubedl-android` tidak diperlukan untuk jalur download utama.
 - Pemuatan gambar: Coil Compose `2.7.0`
 - Build: AGP `9.5.3`, Gradle `9.6.0`
 

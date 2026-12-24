@@ -57,13 +57,15 @@ enum class VideoResolution(
     // gagal), sehingga ukuran file akhir mendekati Rendah untuk durasi sama.
     MEDIUM_ECO(
         label = "Sedang Hemat",
-        description = "480p, ukuran file setara Rendah (bitrate dikunci)",
+        description = "480p, HEVC atau VP9 langsung bila didukung",
         formatSpec = "bestvideo[height<=480]+bestaudio/best[height<=480]/best",
         preferredHeight = 480,
         isDetail = false,
         targetVideoBitrateKbps = 200,
         targetAudioBitrateKbps = 48,
-        transcodeHeight = 480
+        // Tidak ada transcode. Format yang tersedia di YouTube diunduh
+        // langsung agar HP/TV tidak menjalankan percobaan encoder.
+        transcodeHeight = 0
     ),
     HIGH(
         label = "Tinggi",

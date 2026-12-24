@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.3.17] - 2026-12-24
+
+### Diperbaiki
+- **Sedang Hemat memilih codec dari kemampuan decoder yang diverifikasi**: sebelum memilih format, aplikasi mencocokkan MIME, resolusi, dan `MediaCodec` dengan stream YouTube. Decoder yang hanya ada di daftar tetapi gagal `configure()` dilewati, sehingga video tidak diunduh dengan format yang tidak bisa diputar.
+- **Urutan format Sedang Hemat**: `HEVC + AAC` bila decoder HEVC hardware lolos verifikasi, lalu `VP9 + Opus` (WebM) bila decoder VP9 hardware lolos verifikasi, lalu `H.264 + AAC` (MP4). Semua jalur mengunduh sekali tanpa encoder dan tanpa download kedua.
+- **Error "format tidak didukung"**: VP9 hanya dipasangkan dengan audio Opus yang valid untuk WebM, AV1 tidak lagi masuk jalur VP9, dan fallback MP4 memilih stream H.264 secara eksplisit. File sementara dibersihkan sebelum pindah jalur.
+- **Transcode Sedang Hemat dihapus**: `transcodeHeight` dimatikan, jadi HP, TV, dan projector tidak lagi menjalankan percobaan encoder, encode ulang bitrate, atau fallback unduh ulang ke Rendah.
+- **Progress download tidak mundur**: retry jaringan dan pergantian jalur format tidak lagi menurunkan angka progres di notifikasi dan kartu unduhan.
+- **Resolve gagal `HTTP 400` padahal sudah login**: Client device Innertube (`VISIONOS`, `IOS_PRODUCER`, `ANDROID_VR`) tidak mendukung cookie sesi (`SUPPORTS_COOKIES` di yt-dlp). Sebelumnya aplikasi selalu melampirkan `Cookie` + `Authorization: SAPISIDHASH` ke semua client, sehingga setelah login YouTube menolak seluruh permintaan `/youtubei/v1/player` dengan HTTP 400 dan video gagal diputar. Cookie/auth kini hanya dikirim ke client yang memang mendukung cookie, dan jalur cepat memakai client device tanpa cookie sama sekali.
+- **visitorData harus anonim untuk client device**: Jalur cepat kini selalu mengambil `visitorData` dari homepage `www.youtube.com` memakai cookie consent saja (`SOCS=CAISAiAD`), bukan cookies akun. `visitorData` yang terikat sesi login dipakai bersama request tanpa cookie dan ikut memicu penolakan. Nilai tersimpan diverifikasi panjangnya (~450 karakter) dan diberi versi baru, jadi sisa `visitorData` pendek/basi dari versi sebelumnya otomatis dibuang saat upgrade.
+- **Pemutaran putus di tengah video**: DataSource stream menyambung chunk range 2 MB secara transparan dalam satu `open()` dan melaporkan panjang total dari `Content-Range` ke Media3 (dibatasi sisa resource saat seek dekat akhir file). Sebelumnya `ProgressiveMediaPeriod` mengira video selesai di akhir chunk pertama dan `SimpleCache` menyimpan metadata panjang terpotong yang permanen. Chunk yang terputus di tengah koneksi kini disambung ulang otomatis dari posisi terakhir, dan client stream memakai read timeout 45 detik supaya jaringan TV yang lambat tidak diputus di tengah chunk.
+- **`ANDROID_VR` hanya fallback terakhir**: URL stream dari `ANDROID_VR` 1.65.10 terverifikasi memberi HTTP 403 untuk range setelah beberapa MB pertama, jadi client ini tidak lagi ikut race dengan `VISIONOS`/`IOS_PRODUCER` yang stabil 206 sampai akhir file. `VISIONOS` selalu diprioritaskan bila berhasil.
+- **Pemutar TV tidak lagi turun kualitas saat error di tengah film**: Pemulihan otomatis me-resolve ulang URL segar di kualitas yang sedang ditonton dan melanjutkan dari posisi terakhir. Fallback ke stream muxed hanya dilakukan bila kegagalan terjadi di awal pemutaran.
+- **Deteksi sesi login**: Sesi dianggap valid hanya bila cookie memuat `LOGIN_INFO` plus salah satu `SAPISID`/`__Secure-1PAPISID`/`__Secure-3PAPISID`, sama seperti aturan yt-dlp. `Authorization` memakai format multi-skim (`SAPISIDHASH`/`SAPISID1PHASH`/`SAPISID3PHASH`) dengan `X-Origin` dan `X-Goog-AuthUser` yang sesuai.
+- **Tombol Login di layar error pemutar**: Bila error stream meminta login/verifikasi/sesi, layar error pemutar menampilkan tombol **Login YouTube** yang langsung membuka jendela login lalu memuat ulang stream.
+- **Log debug stream**: Kegagalan HTTP/offset, posisi tayang, kualitas, panjang `visitorData`, dan status sesi kini tercatat di `DebugLogStore` untuk diagnosa langsung dari perangkat TV.
+
 ## [1.3.16] - 2026-12-23
 
 - **Playlist lokal**: buat playlist, tambahkan video offline dari dialog opsi video, simpan urutan item, dan hapus playlist melalui Room.

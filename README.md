@@ -2,28 +2,28 @@
 
 Nuna TV adalah aplikasi pemutar YouTube dan pengelola video offline untuk Android TV maupun ponsel Android dalam satu basis kode Kotlin dan Jetpack Compose. Tampilan dan navigasi menyesuaikan perangkat secara otomatis, mendukung remote D-Pad di TV serta layar sentuh di ponsel tanpa login akun Google.
 
-## Unduh APK (v1.3.16)
+## Unduh APK (v1.3.17)
 
-APK release terbaru (`v1.3.16`, `versionCode = 20`) didistribusikan lewat **GitHub Releases** (bukan file biner APK di dalam repo). Cek daftar rilis di [GitHub Releases](https://github.com/18mson/nuna-tv/releases) dan metadata update in-app di [`releases/latest.json`](releases/latest.json). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
+APK release terbaru (`v1.3.17`, `versionCode = 21`) didistribusikan lewat **GitHub Releases** (bukan file biner APK di dalam repo). Cek daftar rilis di [GitHub Releases](https://github.com/18mson/nuna-tv/releases) dan metadata update in-app di [`releases/latest.json`](releases/latest.json). Riwayat perubahan lengkap tersedia di [`CHANGELOG.md`](CHANGELOG.md).
 
 | Target Perangkat | Arsitektur ABI | Ukuran (perkiraan) | Berkas APK |
 | :--- | :--- | :--- | :--- |
-| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | ~3,9 MB | [nuna-tv-v1.3.16-arm64-v8a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.16/nuna-tv-v1.3.16-arm64-v8a.apk) |
-| Android TV dan proyektor 32-bit | `armeabi-v7a` | ~3,9 MB | [nuna-tv-v1.3.16-armeabi-v7a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.16/nuna-tv-v1.3.16-armeabi-v7a.apk) |
+| Ponsel Android 64-bit dan emulator ARM64 | `arm64-v8a` | ~3,9 MB | [nuna-tv-v1.3.17-arm64-v8a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.17/nuna-tv-v1.3.17-arm64-v8a.apk) |
+| Android TV dan proyektor 32-bit | `armeabi-v7a` | ~3,9 MB | [nuna-tv-v1.3.17-armeabi-v7a.apk](https://github.com/18mson/nuna-tv/releases/download/v1.3.17/nuna-tv-v1.3.17-armeabi-v7a.apk) |
 
 Contoh pemasangan melalui ADB (setelah APK diunduh):
 
 ```bash
 # Untuk ponsel Android (arm64-v8a)
-adb install -r nuna-tv-v1.3.16-arm64-v8a.apk
+adb install -r nuna-tv-v1.3.17-arm64-v8a.apk
 
 # Untuk Android TV / proyektor (armeabi-v7a)
-adb -s <IP_TV>:5555 install -r nuna-tv-v1.3.16-armeabi-v7a.apk
+adb -s <IP_TV>:5555 install -r nuna-tv-v1.3.17-armeabi-v7a.apk
 ```
 
-Catatan build: rilis `v1.3.4` sampai `v1.3.16` ditandatangani dengan **debug signing** agar kompatibel untuk update langsung (tanpa uninstall) dari rilis sebelumnya. Konfigurasi `keystore.properties` tetap disiapkan untuk migrasi ke release keystore tetap di rilis berikutnya (migrasi key akan butuh strategi uninstall/reinstall).
+Catatan build: rilis `v1.3.4` sampai `v1.3.17` ditandatangani dengan **debug signing** agar kompatibel untuk update langsung (tanpa uninstall) dari rilis sebelumnya. Konfigurasi `keystore.properties` tetap disiapkan untuk migrasi ke release keystore tetap di rilis berikutnya (migrasi key akan butuh strategi uninstall/reinstall).
 
-Catatan ukuran: APK v1.3.16 saat ini ~3,9 MB per ABI karena migrasi ke jalur cepat murni Kotlin tanpa `youtubedl-android`/FFmpeg (transcode Sedang Hemat memakai Media3 Transformer). Untuk distribusi, unggah APK sebagai aset GitHub Release dan gunakan `releases/latest.json` untuk in-app update.
+Catatan ukuran: APK v1.3.17 saat ini ~3,9 MB per ABI karena migrasi ke jalur cepat murni Kotlin tanpa `youtubedl-android`/FFmpeg. Mode Sedang Hemat tidak lagi memakai transcode Media3; format HEVC/VP9/H.264 diunduh langsung setelah decoder perangkat diverifikasi. Untuk distribusi, unggah APK sebagai aset GitHub Release dan gunakan `releases/latest.json` untuk in-app update.
 
 ## Fitur Utama
 
@@ -53,7 +53,7 @@ Catatan ukuran: APK v1.3.16 saat ini ~3,9 MB per ABI karena migrasi ke jalur cep
 - **Tingkatan Resolusi Unduhan Adaptif**:
   - **Tinggi**: 1080p - 2K (memilih kualitas terbaik yang tersedia).
   - **Sedang**: 720p - 480p (keseimbangan kualitas dan ukuran).
-  - **Sedang Hemat**: memilih stream VP9/AV1 360p-480p secara langsung bila tersedia dan ukurannya tidak lebih dari 120% stream Rendah, lalu memakai WebM tanpa transcode. Jika tidak tersedia, aplikasi memakai transcode Media3 480p, HEVC bila encoder hardware tersedia, lalu fallback H.264 atau Rendah bila hasil terlalu besar. Login YouTube bersifat opsional.
+  - **Sedang Hemat**: mengunduh 480p sekali tanpa transcode, dengan format dipilih dari decoder yang benar-benar tersedia di perangkat. Urutannya `HEVC + AAC`, lalu `VP9 + Opus` (WebM), lalu `H.264 + AAC` (MP4). Sebelum memilih, aplikasi mencocokkan MIME dan resolusi stream dengan `MediaCodecList` sekaligus menguji `MediaCodec.configure()` pada codec tersebut, jadi format yang diunduh sudah dipastikan dapat dibuka perangkat. Tidak ada encode ulang dan tidak ada unduhan kedua ke Rendah. Login YouTube bersifat opsional.
   - **Rendah**: 360p - 240p (hemat kuota dan memori).
   - **Audio Saja**: mengekstrak format audio terbaik (M4A/MP3).
 - **Hidden Setting (Easter Egg)**: Ketuk 5x pada opsi resolusi unduhan untuk beralih antara tingkatan adaptif dan rincian angka resolusi manual (1080p, 720p, 480p, 360p, 240p, Audio), dan ketuk 5x lagi untuk kembali.

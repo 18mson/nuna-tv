@@ -19,6 +19,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
@@ -62,6 +63,7 @@ import com.nunatv.app.data.repository.VideoRepository
 import com.nunatv.app.downloader.DownloadErrorEvent
 import com.nunatv.app.downloader.DownloadEventBus
 import com.nunatv.app.downloader.DownloadService
+import com.nunatv.app.downloader.YoutubeDlManager
 import com.nunatv.app.player.MediaPlaybackManager
 import com.nunatv.app.player.MediaPlaybackService
 import com.nunatv.app.player.MediaPlaybackState
@@ -77,6 +79,7 @@ import com.nunatv.app.ui.screens.home.HomeScreen
 import com.nunatv.app.ui.screens.home.HomeViewModel
 import com.nunatv.app.ui.screens.player.PlayerScreen
 import com.nunatv.app.ui.screens.settings.SettingsScreen
+import com.nunatv.app.ui.screens.settings.YoutubeSignInActivity
 import com.nunatv.app.ui.screens.youtube.ChannelDestination
 import com.nunatv.app.ui.screens.youtube.TvYoutubeScreen
 import com.nunatv.app.ui.screens.youtube.YoutubeViewModel
@@ -370,6 +373,14 @@ class MainActivity : ComponentActivity() {
                             playbackState.streamLoadError == null &&
                             (playing.videoId !in savedOrActiveVideoIds)
 
+                        val signInLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.StartActivityForResult()
+                        ) { result ->
+                            if (result.resultCode == RESULT_OK) {
+                                YoutubeDlManager.invalidateAllStreamCache()
+                                MediaPlaybackManager.retryLoadStream()
+                            }
+                        }
                         PlayerScreen(
                             playbackState = playbackState,
                             downloadResolutionLabel = defaultResolution.label,
@@ -387,6 +398,9 @@ class MainActivity : ComponentActivity() {
                                 null
                             },
                             onRetryStream = { MediaPlaybackManager.retryLoadStream() },
+                            onSignInYoutube = {
+                                signInLauncher.launch(YoutubeSignInActivity.intent(this@MainActivity))
+                            },
                             onAudioBoostChange = { nextLevel ->
                                 MediaPlaybackManager.setAudioBoostLevel(nextLevel)
                                 coroutineScope.launch {

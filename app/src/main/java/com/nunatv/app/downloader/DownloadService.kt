@@ -307,9 +307,9 @@ class DownloadService : Service() {
 
         // 3. Mulai Download — coba jalur cepat langsung (OkHttp HTTP/1.1 IPv4-pinned
         //    + paralel video/audio + native MediaMuxer) sebelum fallback ke yt-dlp.
-        var usedLowFallback = false
         updateNotification("Mengunduh cepat • $title", 0, indeterminate = true)
         var fastDownloadedFile: File? = null
+        var highestDisplayedProgress = 0
         repeat(3) { attempt ->
             if (fastDownloadedFile != null) return@repeat
             fastDownloadedFile = YoutubeDlManager.downloadVideoFast(
@@ -323,8 +323,10 @@ class DownloadService : Service() {
                 targetAudioBitrateKbps = resolution.targetAudioBitrateKbps,
                 transcodeHeight = resolution.transcodeHeight
             ) { progress, _, stageDesc ->
-                if (stageDesc.contains("Rendah sebagai fallback", ignoreCase = true)) usedLowFallback = true
-                val progressInt = progress.toInt().coerceIn(0, 100)
+                // Retry jaringan atau percobaan encoder boleh mengulang tahap
+                // internal, tetapi indikator pengguna tidak boleh mundur.
+                highestDisplayedProgress = maxOf(highestDisplayedProgress, progress.toInt().coerceIn(0, 100))
+                val progressInt = highestDisplayedProgress
                 updateNotification("$title • $stageDesc", progressInt, indeterminate = progressInt <= 0 || progressInt >= 94)
                 serviceScope.launch { dao.updateProgress(recordId, progressInt, DownloadStatus.DOWNLOADING) }
             }
@@ -342,7 +344,7 @@ class DownloadService : Service() {
             Result.success(fastDownloadedFile)
         } else {
             val reason = YoutubeDlManager.lastResolveError?.takeIf { it.isNotBlank() }
-                ?: "Gagal mengunduh stream video langsung (format tidak didukung atau koneksi terputus)"
+                ?: "Gagal mengunduh stream video langsung (format atau koneksi tidak tersedia)"
             // Login YouTube adalah opsi tambahan, bukan prasyarat download.
             // Jangan mengubah error anonim menjadi instruksi login karena visitorData
             // dan client anonim tetap dicoba oleh resolver.
@@ -361,10 +363,6 @@ class DownloadService : Service() {
         // 4. Update Database Sesuai Hasil
         result.fold(
             onSuccess = { downloadedFile ->
-                if (usedLowFallback) {
-                    dao.updateResolution(recordId, "Rendah (fallback)")
-                    Log.d(TAG, "Kualitas kartu diperbarui menjadi Rendah (fallback) untuk $videoId")
-                }
                 var finalTitle = title
                 var finalUploader = uploader
                 var finalThumb = thumbnailUrl

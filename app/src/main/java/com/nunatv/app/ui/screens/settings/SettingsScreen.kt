@@ -1008,7 +1008,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = if (isYoutubeSignedIn) {
-                        "Sudah login — jalur cepat memakai sesi akun Anda untuk menghindari bot check."
+                        "Sudah login — sesi akun tersimpan. Jalur cepat memakai client tanpa cookie agar bebas HTTP 400; sesi dipakai untuk deteksi akun."
                     } else {
                         "Belum login — login jika YouTube meminta verifikasi (bot check) di jaringan Anda."
                     },

@@ -16,16 +16,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.TransferListener
-import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
-import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
@@ -45,13 +39,9 @@ import com.nunatv.app.data.preferences.PlaybackPositionStore
 import com.nunatv.app.data.repository.VideoRepository
 import com.nunatv.app.data.repository.YoutubeSearchItem
 import com.nunatv.app.data.repository.YoutubeSearchRepository
-import com.nunatv.app.downloader.FastHttpClient
 import com.nunatv.app.downloader.StreamQualityOption
 import com.nunatv.app.downloader.YoutubeDlManager
-import okhttp3.Request
-import okhttp3.Response
-import java.io.IOException
-import java.io.InputStream
+import com.nunatv.app.util.DebugLogStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -91,15 +81,31 @@ data class MediaPlaybackState(
     val videoHeight: Int = 9
 )
 
+private const val TAG = "MediaPlaybackManager"
+
+/** Kode error PlaybackException yang bisa pulih dengan me-resolve ulang URL stream. */
+private val RECOVERABLE_STREAM_ERROR_CODES = setOf(
+    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+    PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+    PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+    PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
+)
+
 @OptIn(UnstableApi::class)
 object MediaPlaybackManager {
-
-    private const val TAG = "MediaPlaybackManager"
     private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var appContext: Context? = null
     private var exoPlayer: ExoPlayer? = null
-    private var streamCache: SimpleCache? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var resolveJob: Job? = null
     private var relatedFetchJob: Job? = null
@@ -122,13 +128,11 @@ object MediaPlaybackManager {
     private val _state = MutableStateFlow(MediaPlaybackState())
     val state: StateFlow<MediaPlaybackState> = _state.asStateFlow()
 
-    // URL googlevideo hasil ekstraksi Innertube (client ANDROID/IOS) menolak request
-    // tanpa Range maupun range terbuka ("bytes=N-") dengan HTTP 403; hanya range
-    // terbatas yang diterima. Karena itu request stream TIDAK boleh mengandalkan
-    // header Range default di DefaultHttpDataSource: Media3 menimpa header default
-    // dengan range terbuka buatannya pada open berikutnya, dan respons awal yang
-    // selalu dipotong 1MB membuat loader gagal di tengah pemutaran. Pengbatasan
-    // range sekarang dilakukan per-open oleh BoundedRangeHttpDataSource.
+    // URL googlevideo hasil ekstraksi Innertube menolak request tanpa Range maupun
+    // range terbuka ("bytes=N-") dengan HTTP 403; hanya range terbatas yang diterima.
+    // Stream progresif karena itu memakai OkHttpChunkedRangeDataSource yang
+    // menyambung chunk range secara transparan di dalam satu open(), sehingga
+    // Media3 tetap melihat aliran utuh dengan panjang total yang benar.
     private val httpDataSourceFactory by lazy {
         DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -149,6 +153,7 @@ object MediaPlaybackManager {
         preferredHeightForResolve = preferredHeight
         resolutionLabelForResolve = resolutionLabel
         completedLocalVideosProvider = completedLocalProvider
+        purgeLegacyStreamCacheOnce()
 
         if (_state.value.audioBoostLevel != boostLevel) {
             _state.value = _state.value.copy(audioBoostLevel = boostLevel)
@@ -269,13 +274,33 @@ object MediaPlaybackManager {
                     .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                     .firstOrNull()?.responseCode
                 Log.e(TAG, "Stream gagal: code=${error.errorCodeName}, http=$httpCode, cause=${error.cause?.javaClass?.simpleName}: ${error.cause?.message}, kualitas=${snap.activeStreamQuality?.label}, adaptive=${snap.activeAudioStreamUrl != null}, posisi=${exoPlayer?.currentPosition ?: 0L}/${snap.durationMs}ms")
+                DebugLogStore.w(
+                    TAG,
+                    "Stream gagal code=${error.errorCodeName} http=${httpCode ?: "-"} " +
+                        "posisi=${exoPlayer?.currentPosition ?: 0L}/${snap.durationMs}ms " +
+                        "kualitas=${snap.activeStreamQuality?.label ?: "-"} " +
+                        "adaptive=${snap.activeAudioStreamUrl != null} " +
+                        "sesi=${YoutubeDlManager.hasYoutubeSession()}"
+                )
                 // URL googlevideo bisa kedaluwarsa/ditolak; buang cache agar Coba Lagi
                 // tidak mengulang URL yang sama.
                 snap.currentVideo?.originalUrl?.takeIf { it.isNotBlank() }?.let { failedUrl ->
                     YoutubeDlManager.invalidateStreamCache(failedUrl, preferredHeightForResolve)
                 }
+                // Error yang gejalanya bukan jaringan (mis. koneksi habis di
+                // tengah stream) sering kali sembuh dengan URL segar. Error
+                // dekoder perangkat tidak.
+                val recoverableError = error.errorCode in RECOVERABLE_STREAM_ERROR_CODES
+                val errorPositionMs = exoPlayer?.currentPosition
+                    ?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                // Beralih ke muxed hanya bila kegagalan terjadi di awal pemutaran
+                // (mis. stream adaptif tidak didukung perangkat). Kegagalan di
+                // tengah video hampir selalu karena URL/kuota googlevideo habis,
+                // jadi lebih baik resolve ulang di kualitas yang sama dan lanjut
+                // dari posisi terakhir daripada turun ke muxed 360p.
+                val earlyFailure = errorPositionMs < 5_000L
                 val muxedFallback = if (
-                    snap.activeStreamQuality?.audioUrl != null
+                    recoverableError && earlyFailure && snap.activeStreamQuality?.audioUrl != null
                 ) {
                     snap.streamQualityOptions.firstOrNull { it.audioUrl == null }
                 } else {
@@ -310,11 +335,13 @@ object MediaPlaybackManager {
                     SystemClock.elapsedRealtime() - ytDlpRecoveryLastAttemptAtMs < 120_000L
                 if (snap.isRemoteStream &&
                     failedVideo != null &&
+                    recoverableError &&
                     !recoveryCoolingDown
                 ) {
                     ytDlpRecoveryAttemptedVideoId = failedVideo.videoId
                     ytDlpRecoveryLastAttemptAtMs = SystemClock.elapsedRealtime()
-                    val resumePos = exoPlayer?.currentPosition?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                    val resumePos = errorPositionMs
+                    val failedQuality = snap.activeStreamQuality
                     _state.update {
                         it.copy(
                             isLoadingStream = true,
@@ -328,7 +355,7 @@ object MediaPlaybackManager {
                         val recovered = YoutubeDlManager.resolveViaYtDlpOnly(
                             context = appContext ?: return@launch,
                             videoUrl = failedVideo.originalUrl,
-                            preferredHeight = preferredHeightForResolve
+                            preferredHeight = failedQuality?.height ?: preferredHeightForResolve
                         )
                         if (_state.value.currentVideo?.videoId != failedVideo.videoId) return@launch
                         if (recovered == null) {
@@ -341,16 +368,24 @@ object MediaPlaybackManager {
                             }
                             return@launch
                         }
+                        // Pertahankan kualitas yang sedang ditonton bila URL segar
+                        // masih menyediakannya; jangan turun resolusi di tengah film.
+                        val matchedQuality = failedQuality?.let { wanted ->
+                            recovered.qualityOptions.firstOrNull {
+                                it.height == wanted.height && it.audioUrl == wanted.audioUrl
+                            } ?: recovered.qualityOptions.firstOrNull { it.height == wanted.height }
+                        } ?: recovered.activeQuality
+                        val useAudioUrl = matchedQuality.audioUrl
                         activeStreamUserAgent = recovered.userAgent
                         _state.update { current ->
                             val updatedVideo = current.currentVideo?.copy(
-                                localFilePath = recovered.streamUrl,
-                                resolution = recovered.activeQuality.label
+                                localFilePath = matchedQuality.videoUrl,
+                                resolution = matchedQuality.label
                             ) ?: return@update current
                             current.copy(
                                 currentVideo = updatedVideo,
-                                activeAudioStreamUrl = recovered.audioStreamUrl,
-                                activeStreamQuality = recovered.activeQuality,
+                                activeAudioStreamUrl = useAudioUrl,
+                                activeStreamQuality = matchedQuality,
                                 streamQualityOptions = recovered.qualityOptions,
                                 isLiveStream = recovered.isLive,
                                 isLoadingStream = false,
@@ -359,8 +394,8 @@ object MediaPlaybackManager {
                             )
                         }
                         prepareAndPlayStream(
-                            recovered.streamUrl,
-                            recovered.audioStreamUrl,
+                            matchedQuality.videoUrl,
+                            useAudioUrl,
                             seekMs = resumePos,
                             userAgent = recovered.userAgent
                         )
@@ -814,10 +849,41 @@ object MediaPlaybackManager {
     }
 
     fun retryLoadStream() {
+        // Cache disk stream lama (dari versi sebelum 1.3.17) mungkin menyimpan
+        // metadata panjang keliru; bersihkan sebelum resolve ulang.
+        purgeLegacyStreamCache()
         // Paksa resolve ulang; cache bisa berisi URL yang sudah kedaluwarsa atau 403.
         YoutubeDlManager.invalidateAllStreamCache()
         ytDlpRecoveryAttemptedVideoId = null
         lastRetryAction?.invoke()
+    }
+
+    /**
+     * Menghapus sisa cache disk `stream_cache` buatan versi lama (SimpleCache
+     * dengan panjang terpotong 1 MB). Aman dipanggil berulang kali; hanya
+     * menghapus direktori milik aplikasi sendiri di cacheDir.
+     */
+    fun purgeLegacyStreamCache() {
+        val ctx = appContext ?: return
+        managerScope.launch(Dispatchers.IO) {
+            try {
+                val dir = File(ctx.cacheDir, "stream_cache")
+                if (dir.exists()) {
+                    dir.deleteRecursively()
+                    DebugLogStore.d(TAG, "Cache stream lama dibersihkan: ${dir.absolutePath}")
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Gagal membersihkan cache stream lama: ${t.message}")
+            }
+        }
+    }
+
+    private var legacyCachePurged = false
+
+    private fun purgeLegacyStreamCacheOnce() {
+        if (legacyCachePurged) return
+        legacyCachePurged = true
+        purgeLegacyStreamCache()
     }
 
     fun selectStreamQuality(option: StreamQualityOption) {
@@ -849,33 +915,13 @@ object MediaPlaybackManager {
         }
     }
 
-    private fun getOrCreateStreamCache(): SimpleCache? {
-        streamCache?.let { return it }
-        val ctx = appContext ?: return null
-        return try {
-            val cacheDir = File(ctx.cacheDir, "stream_cache")
-            val evictor = LeastRecentlyUsedCacheEvictor(128L * 1024L * 1024L) // 128 MB LRU
-            SimpleCache(cacheDir, evictor, StandaloneDatabaseProvider(ctx)).also {
-                streamCache = it
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "SimpleCache tidak tersedia, lanjut tanpa disk cache: ${t.message}")
-            null
-        }
-    }
-
     private fun createStreamMediaSource(
         streamUrl: String,
-        userAgent: String?,
-        cacheKey: String? = null
+        userAgent: String?
     ): MediaSource {
         val uri = Uri.parse(streamUrl)
         val lower = streamUrl.lowercase()
-        val itemBuilder = MediaItem.Builder().setUri(uri)
-        if (!cacheKey.isNullOrBlank()) {
-            itemBuilder.setCustomCacheKey(cacheKey)
-        }
-        val item = itemBuilder.build()
+        val item = MediaItem.Builder().setUri(uri).build()
         val factory = buildHttpFactory(userAgent)
         return when {
             lower.contains(".m3u8") || lower.contains("manifest/hls") -> {
@@ -885,24 +931,16 @@ object MediaPlaybackManager {
                 DashMediaSource.Factory(factory).createMediaSource(item)
             }
             else -> {
-                // Gunakan OkHttp HTTP/1.1 IPv4-pinned (pool bersama dengan resolver) +
-                // bounded range 1 MB per open agar bebas HTTP 403 open-range.
+                // OkHttp HTTP/1.1 IPv4-pinned (pool bersama dengan resolver) dengan
+                // range chunk 2 MB yang disambung transparan. Tanpa CacheDataSource:
+                // metadata panjang SimpleCache sempat terisi panjang satu chunk,
+                // lalu tersimpan permanen dan membuat pemutaran berikutnya terpotong.
                 val effectiveUa = userAgent?.takeIf { it.isNotBlank() }
                     ?: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
                 val upstreamFactory = DataSource.Factory {
-                    OkHttpBoundedRangeDataSource(effectiveUa)
+                    OkHttpChunkedRangeDataSource(effectiveUa)
                 }
-                val cache = if (!cacheKey.isNullOrBlank()) getOrCreateStreamCache() else null
-                val finalFactory = if (cache != null) {
-                    CacheDataSource.Factory()
-                        .setCache(cache)
-                        .setUpstreamDataSourceFactory(upstreamFactory)
-                        .setCacheKeyFactory { spec -> spec.key ?: spec.uri.toString() }
-                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-                } else {
-                    upstreamFactory
-                }
-                ProgressiveMediaSource.Factory(finalFactory).createMediaSource(item)
+                ProgressiveMediaSource.Factory(upstreamFactory).createMediaSource(item)
             }
         }
     }
@@ -910,19 +948,12 @@ object MediaPlaybackManager {
     private fun prepareAndPlayStream(videoUrl: String, audioUrl: String?, seekMs: Long, userAgent: String? = null) {
         val player = exoPlayer ?: return
         try {
-            val snap = _state.value
-            val vidId = snap.currentVideo?.videoId?.takeIf { it.isNotBlank() }
-            val qualityHeight = snap.activeStreamQuality?.height ?: 0
-            val isCacheable = !snap.isLiveStream && vidId != null
-            val videoCacheKey = if (isCacheable) "v_${vidId}_${qualityHeight}" else null
-            val audioCacheKey = if (isCacheable) "a_${vidId}" else null
-
             if (!audioUrl.isNullOrBlank() && videoUrl.startsWith("http")) {
-                val videoSource = createStreamMediaSource(videoUrl, userAgent, cacheKey = videoCacheKey)
-                val audioSource = createStreamMediaSource(audioUrl, userAgent, cacheKey = audioCacheKey)
+                val videoSource = createStreamMediaSource(videoUrl, userAgent)
+                val audioSource = createStreamMediaSource(audioUrl, userAgent)
                 player.setMediaSource(MergingMediaSource(videoSource, audioSource))
             } else if (videoUrl.startsWith("http")) {
-                player.setMediaSource(createStreamMediaSource(videoUrl, userAgent, cacheKey = videoCacheKey))
+                player.setMediaSource(createStreamMediaSource(videoUrl, userAgent))
             } else {
                 player.setMediaItem(MediaItem.fromUri(Uri.parse(videoUrl)))
             }
@@ -1151,156 +1182,6 @@ object MediaPlaybackManager {
             } catch (_: Throwable) {
             }
         }
-    }
-}
-
-/**
- * OkHttp-backed HttpDataSource sharing FastHttpClient's IPv4-pinned HTTP/1.1
- * connection pool with YoutubeDlManager's InnerTube resolver (same pattern as
- * ym-port), while keeping googlevideo range requests bounded to 1 MB chunks.
- */
-@OptIn(UnstableApi::class)
-private class OkHttpBoundedRangeDataSource(
-    private val defaultUserAgent: String
-) : HttpDataSource {
-
-    private val requestProperties = mutableMapOf<String, String>()
-    private val transferListeners = mutableListOf<TransferListener>()
-    private var response: Response? = null
-    private var responseStream: InputStream? = null
-    private var currentUri: Uri? = null
-    private var currentDataSpec: DataSpec? = null
-    private var opened = false
-
-    override fun open(dataSpec: DataSpec): Long {
-        currentDataSpec = dataSpec
-        currentUri = dataSpec.uri
-        val url = dataSpec.uri.toString()
-        val length = if (dataSpec.length == C.LENGTH_UNSET.toLong()) CHUNK_BYTES else dataSpec.length
-        val start = dataSpec.position
-        val end = start + length - 1
-
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .get()
-            .header("User-Agent", defaultUserAgent)
-            .header("Referer", "https://www.youtube.com/")
-            .header("Origin", "https://www.youtube.com")
-            .header("Range", "bytes=$start-$end")
-
-        for ((k, v) in requestProperties) {
-            reqBuilder.header(k, v)
-        }
-
-        val resp = try {
-            FastHttpClient.client.newCall(reqBuilder.build()).execute()
-        } catch (e: IOException) {
-            throw HttpDataSource.HttpDataSourceException.createForIOException(
-                e,
-                dataSpec,
-                HttpDataSource.HttpDataSourceException.TYPE_OPEN
-            )
-        }
-
-        response = resp
-        val code = resp.code
-        if (!resp.isSuccessful && code != 206) {
-            val headers = resp.headers.toMultimap()
-            val bodyBytes = try {
-                resp.body?.bytes() ?: ByteArray(0)
-            } catch (_: Throwable) {
-                ByteArray(0)
-            }
-            resp.close()
-            response = null
-            throw HttpDataSource.InvalidResponseCodeException(
-                code,
-                resp.message,
-                null,
-                headers,
-                dataSpec,
-                bodyBytes
-            )
-        }
-
-        val body = resp.body ?: throw HttpDataSource.HttpDataSourceException(
-            "Empty response body",
-            dataSpec,
-            HttpDataSource.HttpDataSourceException.TYPE_OPEN
-        )
-        responseStream = body.byteStream()
-        opened = true
-        transferListeners.forEach { it.onTransferStart(this, dataSpec, /* isNetwork = */ true) }
-
-        val contentLength = body.contentLength()
-        return if (contentLength >= 0L) contentLength else C.LENGTH_UNSET.toLong()
-    }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (length == 0) return 0
-        val stream = responseStream ?: return C.RESULT_END_OF_INPUT
-        val read = try {
-            stream.read(buffer, offset, length)
-        } catch (e: IOException) {
-            val spec = currentDataSpec ?: return C.RESULT_END_OF_INPUT
-            throw HttpDataSource.HttpDataSourceException.createForIOException(
-                e,
-                spec,
-                HttpDataSource.HttpDataSourceException.TYPE_READ
-            )
-        }
-        if (read == -1) return C.RESULT_END_OF_INPUT
-        val spec = currentDataSpec
-        if (spec != null && read > 0) {
-            transferListeners.forEach { it.onBytesTransferred(this, spec, /* isNetwork = */ true, read) }
-        }
-        return read
-    }
-
-    override fun close() {
-        try {
-            responseStream?.close()
-        } catch (_: Throwable) {
-        }
-        responseStream = null
-        try {
-            response?.close()
-        } catch (_: Throwable) {
-        }
-        response = null
-        val spec = currentDataSpec
-        if (opened && spec != null) {
-            opened = false
-            transferListeners.forEach { it.onTransferEnd(this, spec, /* isNetwork = */ true) }
-        }
-        currentDataSpec = null
-    }
-
-    override fun addTransferListener(transferListener: TransferListener) {
-        transferListeners.add(transferListener)
-    }
-
-    override fun getUri(): Uri? = response?.request?.url?.toString()?.let(Uri::parse) ?: currentUri
-
-    override fun getResponseHeaders(): Map<String, List<String>> =
-        response?.headers?.toMultimap() ?: emptyMap()
-
-    override fun getResponseCode(): Int = response?.code ?: -1
-
-    override fun setRequestProperty(key: String, value: String) {
-        requestProperties[key] = value
-    }
-
-    override fun clearRequestProperty(key: String) {
-        requestProperties.remove(key)
-    }
-
-    override fun clearAllRequestProperties() {
-        requestProperties.clear()
-    }
-
-    companion object {
-        private const val CHUNK_BYTES = 1024L * 1024L
     }
 }
 

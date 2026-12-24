@@ -69,4 +69,18 @@ object FastHttpClient {
             .callTimeout(2500, TimeUnit.MILLISECONDS)
             .build()
     }
+
+    /**
+     * Client pemutaran stream progresif. Read timeout sengaja jauh lebih longgar
+     * daripada client API: satu chunk range 2 MB di jaringan TV yang lambat bisa
+     * butuh puluhan detik, dan timeout di tengah chunk memaksa sambung ulang
+     * (atau menggagalkan pemutaran) padahal koneksinya masih sehat.
+     */
+    val streamClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+    }
 }

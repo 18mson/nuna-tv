@@ -165,6 +165,7 @@ fun PlayerScreen(
     onProjectorVideoModeChange: ((ProjectorVideoMode) -> Unit)? = null,
     onEnterPip: (() -> Unit)? = null,
     onRetryStream: () -> Unit = {},
+    onSignInYoutube: (() -> Unit)? = null,
     onAudioBoostChange: ((AudioBoostLevel) -> Unit)? = null,
     onSelectStreamQuality: ((StreamQualityOption) -> Unit)? = null,
     onOpenChannel: ((channelId: String, channelName: String, videoId: String) -> Unit)? = null,
@@ -888,6 +889,26 @@ fun PlayerScreen(
                             ) {
                                 Text(
                                     text = "Kembali",
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        val showSignIn = onSignInYoutube != null && (
+                            streamLoadError.contains("login", ignoreCase = true) ||
+                                streamLoadError.contains("verifikasi", ignoreCase = true) ||
+                                streamLoadError.contains("sesi", ignoreCase = true)
+                            )
+                        if (showSignIn) {
+                            OutlinedButton(
+                                onClick = onSignInYoutube,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.dpadFocusable(
+                                    shape = RoundedCornerShape(8.dp),
+                                    onClick = onSignInYoutube
+                                )
+                            ) {
+                                Text(
+                                    text = "Login YouTube",
                                     color = Color.White
                                 )
                             }

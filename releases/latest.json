@@ -1,19 +1,19 @@
 {
-  "versionCode": 20,
-  "versionName": "1.3.16",
-  "title": "Nuna TV 1.3.16",
-  "notes": "- Playlist lokal: buat playlist dan tambahkan video offline dari dialog opsi video\n- Subtitle offline WebVTT disimpan dan dimuat saat video lokal diputar\n- Pembersihan file sementara .part, .temp, dan .ytdl dari Settings\n- Migration database untuk subtitle dan playlist lokal",
+  "versionCode": 21,
+  "versionName": "1.3.17",
+  "title": "Nuna TV 1.3.17",
+  "notes": "- Sedang Hemat memverifikasi decoder HEVC/VP9 (MIME, resolusi, dan uji configure MediaCodec) sebelum memilih format\n- Urutan format: HEVC+AAC, lalu VP9+Opus, lalu H.264+AAC, semuanya unduh sekali tanpa encoder dan tanpa download kedua\n- Progress download tidak lagi mundur saat retry atau pergantian jalur format\n- Perbaiki resolve HTTP 400 setelah login dan pemutaran terputus di Android TV",
   "publishedAt": "",
   "mandatory": false,
   "assets": {
     "arm64-v8a": {
-      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.16/nuna-tv-v1.3.16-arm64-v8a.apk",
-      "sha256": "dfe82d51e26d60992b3763b7e3a144195274852c232dbed48f39a8c33a8ab192",
+      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.17/nuna-tv-v1.3.17-arm64-v8a.apk",
+      "sha256": "e5b097dcd02c458fd24cab68d49f5435ac9fd10de911b7d36184fe4c4b71f675",
       "sizeBytes": 3890287
     },
     "armeabi-v7a": {
-      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.16/nuna-tv-v1.3.16-armeabi-v7a.apk",
-      "sha256": "f2582b85a0dcfbee9f2b75a6d70ee3ab6e7f751abcdd856dea1034e362d216d4",
+      "url": "https://github.com/18mson/nuna-tv/releases/download/v1.3.17/nuna-tv-v1.3.17-armeabi-v7a.apk",
+      "sha256": "8e9bc8a1da9ad3f7b22662b059e19a66c6394657c0faad084530e935f4dac856",
       "sizeBytes": 3885779
     }
   }

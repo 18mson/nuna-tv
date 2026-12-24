@@ -38,9 +38,10 @@ import com.nunatv.app.downloader.YoutubeDlManager
 
 /**
  * WebView sign-in window modeled after ym-port's GoogleSignInActivity.
- * Once Google finishes redirecting to YouTube with a SAPISID cookie present,
- * the cookies are flushed in CookieManager so both the fast InnerTube path and
- * yt-dlp fallback reuse the authenticated session automatically.
+ * Once Google finishes redirecting to YouTube with the login cookies present,
+ * the cookies are flushed in CookieManager so session detection, any
+ * cookie-capable Innertube request, and cookie export reuse the authenticated
+ * session automatically.
  */
 class YoutubeSignInActivity : ComponentActivity() {
 
@@ -52,21 +53,30 @@ class YoutubeSignInActivity : ComponentActivity() {
     companion object {
         private const val START_URL =
             "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
-        private const val HOME_URL = "https://www.youtube.com/"
 
         fun intent(context: Context): Intent =
             Intent(context, YoutubeSignInActivity::class.java)
 
+        /**
+         * `CookieManager.getCookie` mengembalikan string kosong (bukan null) di
+         * WebView modern, sehingga `getCookie(www) ?: getCookie(m)` sebelumnya
+         * tidak pernah memeriksa host lain. Kumpulkan dari semua host YouTube
+         * yang relevan (termasuk music.youtube.com) agar sesi yang mendarat di
+         * host berbeda tetap terdeteksi.
+         */
         fun hasSessionCookie(): Boolean {
             return try {
                 val cm = CookieManager.getInstance()
-                val raw = cm.getCookie(HOME_URL) ?: cm.getCookie("https://m.youtube.com/") ?: ""
-                raw.contains("SAPISID=") || raw.contains("__Secure-3PAPISID=")
+                YoutubeDlManager.collectCookieHeader(
+                    { host -> runCatching { cm.getCookie(host) }.getOrNull() },
+                    "www.youtube.com"
+                ).let { cookie ->
+                    YoutubeDlManager.hasLoginCookie(cookie)
+                }
             } catch (_: Throwable) {
                 false
             }
         }
-
     }
 
     private val harvestTick = object : Runnable {
@@ -77,10 +87,27 @@ class YoutubeSignInActivity : ComponentActivity() {
                 finishSignedIn()
                 return
             }
-            if (harvestAttempts < 20) {
-                handler.postDelayed(this, 1500)
+            if (harvestAttempts < 30) {
+                handler.postDelayed(this, 1200)
             }
         }
+    }
+
+    private fun isYoutubeHost(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = runCatching { android.net.Uri.parse(url).host }.getOrNull()
+            ?.lowercase()
+            ?: return false
+        return host == "youtube.com" || host.endsWith(".youtube.com")
+    }
+
+    private val startedHarvesting = Runnable { startHarvest() }
+
+    private fun startHarvest() {
+        if (finished) return
+        harvestAttempts = 0
+        handler.removeCallbacks(harvestTick)
+        handler.post(harvestTick)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -129,11 +156,20 @@ class YoutubeSignInActivity : ComponentActivity() {
                                     webChromeClient = WebChromeClient()
                                     webViewClient = object : WebViewClient() {
                                         override fun onPageFinished(view: WebView?, url: String?) {
-                                             if (url != null && url.startsWith(HOME_URL)) {
-                                                 harvestAttempts = 0
-                                                 handler.removeCallbacks(harvestTick)
-                                                 handler.post(harvestTick)
-                                             }
+                                            if (finished) return
+                                            // Login dapat berakhir di www, m, maupun
+                                            // music.youtube.com (atau lewat redirect
+                                            // accounts.google.com). Mulai memanen cookie
+                                            // di kedua kasus, dan jangan menunggu sampai
+                                            // pengguna menekan tombol back.
+                                            if (isYoutubeHost(url)) {
+                                                startHarvest()
+                                            }
+                                            // Jaring pengaman: sebagian alur Google
+                                            // menyelesaikan login di iframe/redirect
+                                            // tanpa onPageFinished di host YouTube.
+                                            handler.removeCallbacks(startedHarvesting)
+                                            handler.postDelayed(startedHarvesting, 4_000)
                                         }
                                     }
                                     loadUrl(START_URL)
@@ -155,6 +191,7 @@ class YoutubeSignInActivity : ComponentActivity() {
         if (finished) return
         finished = true
         handler.removeCallbacks(harvestTick)
+        handler.removeCallbacks(startedHarvesting)
         try {
             CookieManager.getInstance().flush()
         } catch (_: Throwable) {
@@ -169,12 +206,14 @@ class YoutubeSignInActivity : ComponentActivity() {
         if (finished) return
         finished = true
         handler.removeCallbacks(harvestTick)
+        handler.removeCallbacks(startedHarvesting)
         setResult(Activity.RESULT_CANCELED)
         finish()
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(harvestTick)
+        handler.removeCallbacks(startedHarvesting)
         webView?.destroy()
         webView = null
         super.onDestroy()

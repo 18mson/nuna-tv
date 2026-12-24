@@ -2,6 +2,7 @@ package com.nunatv.app.downloader
 
 import android.content.Context
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -42,9 +43,7 @@ data class StreamQualityOption(
 
 private data class EcoTarget(
     val videoKbps: Int,
-    val audioKbps: Int,
-    val lowStreamBytes: Long? = null,
-    val lowOption: StreamQualityOption? = null
+    val audioKbps: Int
 )
 
 data class ResolvedYoutubeVideo(
@@ -61,6 +60,7 @@ data class ResolvedYoutubeVideo(
     // Opsi VP9/AV1 + audio per ketinggian untuk jalur Sedang Hemat hemat-kuota
     // (unduh stream efisien YouTube apa adanya, tanpa transcode).
     val vp9Options: List<StreamQualityOption> = emptyList(),
+    val hevcOptions: List<StreamQualityOption> = emptyList(),
     val isLive: Boolean = false,
     val userAgent: String? = null
     ,val subtitleUrl: String? = null
@@ -103,13 +103,26 @@ internal fun classifyResolveFailure(message: String): ResolveFailureKind = when 
 
 private val VISITOR_DATA_REGEX = Regex(""""VISITOR_DATA"\s*:\s*"([^"]+)"""")
 
+/**
+ * visitorData asli dari halaman YouTube panjangnya ~450 karakter. Nilai lama
+ * yang tersimpan dari versi sebelumnya bisa berupa potongan pendek (`CgszSV9o…`)
+ * yang ditolak sebagai bot check oleh client device, jadi tolak panjang tidak wajar.
+ */
+internal fun isValidVisitorData(value: String?): Boolean {
+    val trimmed = value?.trim().orEmpty()
+    if (trimmed.length < 100 || trimmed.length > 2000) return false
+    return trimmed.none { it.isWhitespace() || it.code < 0x20 }
+}
+
 /** Cookie `__Secure-YEC` didahulukan, sama seperti ym-port, sisanya dari ytcfg di HTML. */
 internal fun extractVisitorData(html: String, setCookieHeaders: List<String>): String? {
     for (header in setCookieHeaders) {
         val value = header.removePrefix("__Secure-YEC=").substringBefore(";").trim()
-        if (header.startsWith("__Secure-YEC=") && value.isNotBlank()) return value
+        if (header.startsWith("__Secure-YEC=") && isValidVisitorData(value)) return value
     }
-    return VISITOR_DATA_REGEX.find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+    return VISITOR_DATA_REGEX.find(html)?.groupValues?.getOrNull(1)
+        ?.trim()
+        ?.takeIf(::isValidVisitorData)
 }
 
 object YoutubeDlManager {
@@ -134,6 +147,44 @@ object YoutubeDlManager {
     // Lantai bitrate video Sedang Hemat adaptif agar hasil tetap bisa ditonton.
     private const val MIN_ECO_VIDEO_KBPS = 128
 
+    private fun supportsHardwareDecoder(vararg mimeTypes: String): Boolean = try {
+        MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.any { info ->
+            !info.isEncoder && info.supportedTypes.any { type ->
+                mimeTypes.any { it.equals(type, ignoreCase = true) }
+            } &&
+                (android.os.Build.VERSION.SDK_INT < 29 || info.isHardwareAccelerated)
+        }
+    } catch (_: Exception) { false }
+
+    /**
+     * Memvalidasi decoder yang diiklankan perangkat dengan konfigurasi nyata
+     * pada ukuran stream. Ini menangkap firmware yang mendaftarkan VP9/HEVC
+     * tetapi tidak dapat mengonfigurasi decoder untuk resolusi tersebut.
+     */
+    private fun canConfigureHardwareDecoder(height: Int, vararg mimeTypes: String): Boolean {
+        if (height <= 0 || !supportsHardwareDecoder(*mimeTypes)) return false
+        val width = (height * 16 / 9).coerceAtLeast(256)
+        return try {
+            val codecInfo = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull { info ->
+                !info.isEncoder &&
+                    (android.os.Build.VERSION.SDK_INT < 29 || info.isHardwareAccelerated) &&
+                    info.supportedTypes.any { type -> mimeTypes.any { it.equals(type, true) } }
+            } ?: return false
+            val mime = codecInfo.supportedTypes.first { type -> mimeTypes.any { it.equals(type, true) } }
+            val format = MediaFormat.createVideoFormat(mime, width, height)
+            val codec = MediaCodec.createByCodecName(codecInfo.name)
+            try {
+                codec.configure(format, null, null, 0)
+                true
+            } finally {
+                codec.release()
+            }
+        } catch (e: Exception) {
+            DebugLogStore.d(TAG, "Decoder ${mimeTypes.joinToString()} tidak bisa dikonfigurasi ${height}p: ${e.message}")
+            false
+        }
+    }
+
     private val streamCache = ConcurrentHashMap<String, Pair<Long, ResolvedYoutubeVideo>>()
 
     @Volatile
@@ -151,8 +202,10 @@ object YoutubeDlManager {
     // tiap 24 jam, jadi cold start tidak bergantung pada fetch homepage.
     private const val VISITOR_DATA_TTL_MS = 24L * 60L * 1000L
     private const val VISITOR_PREFS = "youtube_visitor_prefs"
-    private const val VISITOR_DATA_KEY = "visitor_data"
-    private const val VISITOR_FETCHED_AT_KEY = "visitor_fetched_at_ms"
+    private const val VISITOR_DATA_KEY = "visitor_data_v2"
+    private const val VISITOR_FETCHED_AT_KEY = "visitor_fetched_at_ms_v2"
+    private const val VISITOR_DATA_VERSION = 2
+    private const val VISITOR_VERSION_KEY = "visitor_data_version"
     private const val MUSIC_CHROME_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 
@@ -164,10 +217,20 @@ object YoutubeDlManager {
         if (visitorLoadedFromPrefs || context == null) return
         visitorLoadedFromPrefs = true
         val prefs = context.applicationContext.getSharedPreferences(VISITOR_PREFS, Context.MODE_PRIVATE)
+        val version = prefs.getInt(VISITOR_VERSION_KEY, 0)
         val stored = prefs.getString(VISITOR_DATA_KEY, "").orEmpty()
-        if (stored.isNotBlank()) {
+        if (version == VISITOR_DATA_VERSION && isValidVisitorData(stored)) {
             cachedVisitorData = stored
             visitorDataFetchedAtMs = prefs.getLong(VISITOR_FETCHED_AT_KEY, 0L)
+        } else if (stored.isNotBlank() || version != VISITOR_DATA_VERSION) {
+            // Buang visitorData lama yang mungkin terpotong/basi dari versi sebelumnya.
+            prefs.edit()
+                .remove(VISITOR_DATA_KEY)
+                .remove(VISITOR_FETCHED_AT_KEY)
+                .remove("visitor_data")
+                .remove("visitor_fetched_at_ms")
+                .putInt(VISITOR_VERSION_KEY, VISITOR_DATA_VERSION)
+                .apply()
         }
     }
 
@@ -185,21 +248,23 @@ object YoutubeDlManager {
     }
 
     private fun persistVisitorData(context: Context?, value: String, fetchedAtMs: Long) {
-        if (value.isBlank() || context == null) return
+        val trimmed = value.trim()
+        if (!isValidVisitorData(trimmed) || context == null) return
         context.applicationContext
             .getSharedPreferences(VISITOR_PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putString(VISITOR_DATA_KEY, value)
+            .putString(VISITOR_DATA_KEY, trimmed)
             .putLong(VISITOR_FETCHED_AT_KEY, fetchedAtMs)
+            .putInt(VISITOR_VERSION_KEY, VISITOR_DATA_VERSION)
             .apply()
     }
 
-    private fun fetchVisitorDataFromNetwork(): String? {
+    private fun fetchVisitorDataFromPage(url: String, cookieHeader: String): String? {
         val req = Request.Builder()
-            .url("https://music.youtube.com/")
+            .url(url)
             .get()
             .header("User-Agent", MUSIC_CHROME_UA)
-            .header("Cookie", "SOCS=CAISAiAD")
+            .header("Cookie", cookieHeader)
             .header("Accept-Language", "en-US,en;q=0.9")
             .build()
         return FastHttpClient.visitorClient.newCall(req).execute().use { resp ->
@@ -207,10 +272,33 @@ object YoutubeDlManager {
             val html = resp.body?.string().orEmpty()
             // Halaman stub pendek tanpa konteks innertube adalah jawaban bot check.
             if (html.length < 100_000 && !html.contains("INNERTUBE_CONTEXT_GL")) {
-                Log.w(TAG, "Halaman music.youtube.com terlalu pendek (${html.length} byte), visitorData ditolak")
+                Log.w(TAG, "Halaman $url terlalu pendek (${html.length} byte), visitorData ditolak")
                 return null
             }
             extractVisitorData(html, resp.headers.values("Set-Cookie"))
+                ?.also { Log.d(TAG, "visitorData dari $url (${it.length} karakter)") }
+        }
+    }
+
+    private fun fetchVisitorDataFromNetwork(): String? {
+        // Jalur cepat memakai client device yang tidak mendukung cookie sesi,
+        // jadi request /player selalu anonim. visitorData juga harus anonim
+        // (cookie consent saja, tanpa cookies akun) agar cocok dengan request itu.
+        val requestCookie = "SOCS=CAISAiAD"
+        // Homepage www.youtube.com adalah sumber visitorData yang dipakai yt-dlp;
+        // music.youtube.com hanya fallback bila halaman utama gagal.
+        val primary = try {
+            fetchVisitorDataFromPage("https://www.youtube.com/", requestCookie)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Gagal mengambil visitorData dari www.youtube.com: ${e.message}")
+            null
+        }
+        if (!primary.isNullOrBlank()) return primary
+        return try {
+            fetchVisitorDataFromPage("https://music.youtube.com/", requestCookie)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Gagal mengambil visitorData dari music.youtube.com: ${e.message}")
+            null
         }
     }
 
@@ -222,7 +310,7 @@ object YoutubeDlManager {
         synchronized(visitorLock) {
             loadPersistedVisitorDataLocked(context)
             val now = System.currentTimeMillis()
-            if (!forceRefresh && cachedVisitorData.isNotBlank() &&
+            if (!forceRefresh && isValidVisitorData(cachedVisitorData) &&
                 now - visitorDataFetchedAtMs < VISITOR_DATA_TTL_MS
             ) {
                 return cachedVisitorData
@@ -233,13 +321,13 @@ object YoutubeDlManager {
                 Log.w(TAG, "Gagal mengambil visitorData: ${e.message}")
                 null
             }
-            if (!fetched.isNullOrBlank()) {
+            if (isValidVisitorData(fetched)) {
                 val fetchedAt = System.currentTimeMillis()
-                cachedVisitorData = fetched
+                cachedVisitorData = fetched!!
                 visitorDataFetchedAtMs = fetchedAt
                 persistVisitorData(context, fetched, fetchedAt)
             }
-            return cachedVisitorData.takeIf { it.isNotBlank() }
+            return cachedVisitorData.takeIf { isValidVisitorData(it) }
         }
     }
 
@@ -259,9 +347,11 @@ object YoutubeDlManager {
     fun getCookiesFile(context: Context): File? {
         return try {
             val cookieManager = android.webkit.CookieManager.getInstance()
-            val cookieString = cookieManager.getCookie("https://www.youtube.com")
-                ?: cookieManager.getCookie("https://m.youtube.com")
-            if (cookieString.isNullOrBlank()) return null
+            val cookieString = collectCookieHeader(
+                { host -> runCatching { cookieManager.getCookie(host) }.getOrNull() },
+                "www.youtube.com"
+            )
+            if (cookieString.isBlank()) return null
 
             val file = File(context.cacheDir, "youtube_cookies.txt")
             val sb = StringBuilder()
@@ -359,7 +449,8 @@ object YoutubeDlManager {
 
             // Jalur cepat: Innertube /youtubei/v1/player tanpa overhead Python/yt-dlp.
             // Kegagalan di jalur cepat tidak boleh menggagalkan seluruh proses; selalu
-            // lanjut ke fallback yt-dlp agar pemutaran tidak langsung berakhir error.
+            // lanjut ke percobaan kedua dengan strategi berbeda agar pemutaran tidak
+            // langsung berakhir error.
             if (fallbackId.isNotBlank()) {
                 onStage?.invoke("Menghubungi YouTube (jalur cepat)…")
                 DebugLogStore.d(TAG, "Mulai resolve jalur cepat $fallbackId (pref=${preferredHeight}p)")
@@ -377,25 +468,56 @@ object YoutubeDlManager {
                     return@withContext fastResolved
                 }
                 val errSnapshot = lastResolveError.orEmpty()
-                val hasLoginCookie = !getYoutubeCookieString().isNullOrBlank() &&
-                    (getYoutubeCookieString().orEmpty().contains("SAPISID=") ||
-                        getYoutubeCookieString().orEmpty().contains("__Secure-3PAPISID="))
-                if (!hasLoginCookie && (
-                        errSnapshot.contains("LOGIN_REQUIRED", ignoreCase = true) ||
-                            errSnapshot.contains("not a bot", ignoreCase = true)
-                        )
-                ) {
+                val loginCookiePresent = hasYoutubeSession()
+                val botCheckSnapshot = errSnapshot.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+                    errSnapshot.contains("not a bot", ignoreCase = true)
+                val http400Snapshot = Regex("HTTP\\s+400").containsMatchIn(errSnapshot)
+                if (!loginCookiePresent && botCheckSnapshot) {
                     clearVisitorData(context)
-                    lastResolveError = "YouTube meminta verifikasi (bot check) di jaringan ini. Coba ganti jaringan (data seluler) atau login di tab YouTube."
-                    DebugLogStore.w(TAG, "Melewati fallback yt-dlp karena bot check tanpa cookies login (visitorData di-reset)")
+                    lastResolveError = "YouTube meminta verifikasi (bot check) di jaringan ini. Coba ganti jaringan (data seluler) atau login lewat Pengaturan › Akun YouTube."
+                    DebugLogStore.w(TAG, "Melewati percobaan ulang karena bot check tanpa cookies login (visitorData di-reset)")
                     return@withContext null
                 }
-                onStage?.invoke("Jalur cepat gagal, memakai yt-dlp (bisa lebih lama)…")
+                if (!loginCookiePresent && http400Snapshot) {
+                    clearVisitorData(context)
+                    lastResolveError = "Permintaan ditolak YouTube (HTTP 400). Coba lagi atau ganti jaringan."
+                    DebugLogStore.w(TAG, "Melewati percobaan ulang karena HTTP 400 tanpa cookies login (visitorData di-reset)")
+                    return@withContext null
+                }
+                if (loginCookiePresent && (botCheckSnapshot || http400Snapshot)) {
+                    // Login sudah ada tetapi visitor masih ditolak. Bersihkan
+                    // visitorData lama lalu coba sekali lagi dengan halaman baru;
+                    // jangan menyerah di percobaan identik.
+                    DebugLogStore.d(TAG, "Bot check/HTTP 400 dengan sesi login $fallbackId: refresh visitorData")
+                    clearVisitorData(context)
+                }
+                onStage?.invoke("Mencoba ulang jalur stream…")
             }
 
-            val ytDlpResult = resolveViaYtDlpOnly(context, targetUrl, preferredHeight)
-            DebugLogStore.d(TAG, "Resolve yt-dlp $fallbackId total ${System.currentTimeMillis() - resolveStartedAt}ms -> ${ytDlpResult?.activeQuality?.label ?: "NULL ($lastResolveError)"}")
-            ytDlpResult
+            val secondAttempt = if (fallbackId.isNotBlank()) {
+                try {
+                    resolveViaInnertubePlayerFast(fallbackId, preferredHeight, context)
+                } catch (e: Throwable) {
+                    DebugLogStore.e(TAG, "Percobaan kedua Innertube exception untuk $fallbackId", e)
+                    null
+                }
+            } else {
+                resolveViaYtDlpOnly(context, targetUrl, preferredHeight)
+            }
+            if (secondAttempt != null) {
+                streamCache[cacheKey] = System.currentTimeMillis() to secondAttempt
+                DebugLogStore.d(TAG, "Percobaan kedua $fallbackId berhasil ${secondAttempt.activeQuality.label}")
+                return@withContext secondAttempt
+            }
+            DebugLogStore.d(TAG, "Resolve $fallbackId total ${System.currentTimeMillis() - resolveStartedAt}ms -> NULL ($lastResolveError)")
+            if (hasYoutubeSession() && (
+                    lastResolveError.orEmpty().contains("LOGIN_REQUIRED", ignoreCase = true) ||
+                        lastResolveError.orEmpty().contains("not a bot", ignoreCase = true)
+                    )
+            ) {
+                lastResolveError = "Sesi YouTube ditolak (${lastResolveError}). Coba Logout lalu Login ulang di Pengaturan › Akun YouTube."
+            }
+            null
         } catch (e: Throwable) {
             lastResolveError = "${e.javaClass.simpleName}: ${e.message?.take(80)}"
             Log.e(TAG, "Gagal mengambil stream URL: ${e.message}", e)
@@ -468,45 +590,17 @@ object YoutubeDlManager {
         val androidSdkVersion: Int? = null
     )
 
-    // Sama persis dengan client ym-port (ytm-core/src/innertube.rs). Client polos
-    // ANDROID/IOS sengaja tidak dipakai: tanpa PO token mereka hanya menjawab
-    // LOGIN_REQUIRED atau muxed 360p, dan dulu memenuhi jalur cepat dengan error.
+    // Sama persis dengan client yt-dlp terbaru. Hanya client device (tanpa dukungan
+    // cookie) yang mengembalikan URL stream langsung tanpa PO token/cipher:
+    // VISIONOS dan IOS_PRODUCER memberi URL adaptif polos yang stabil untuk seluruh
+    // range (probe 206 sampai akhir file). Client web/tv sengaja tidak dipakai:
+    // tanpa signatureTimestamp mereka menjawab "The page needs to be reloaded" dan
+    // formatnya hanya SABR/cipher tanpa `url` langsung.
+    //
+    // ANDROID_VR (Quest 3 1.65.10) hanya fallback terakhir: URL-nya terverifikasi
+    // memberi 403 untuk range setelah ~4 MB pertama, jadi tidak boleh ikut race
+    // dengan client utama dan menang cepat lalu gagal di tengah pemutaran.
     private val FAST_INNERTUBE_CLIENTS = listOf(
-        // YouTube Music web client. It is attempted anonymously before the
-        // device clients because it is the same public player family used by
-        // ym-port. No account cookie is required for public videos.
-        InnertubeClientSpec(
-            clientName = "WEB_REMIX",
-            clientId = "67",
-            clientVersion = "1.20260218.01.00",
-            userAgent = MUSIC_CHROME_UA,
-            deviceMake = "",
-            deviceModel = "",
-            osName = "Windows",
-            osVersion = "10"
-        ),
-        InnertubeClientSpec(
-            clientName = "WEB",
-            clientId = "1",
-            clientVersion = "2.20260218.01.00",
-            userAgent = MUSIC_CHROME_UA,
-            deviceMake = "",
-            deviceModel = "",
-            osName = "Windows",
-            osVersion = "10"
-        ),
-        InnertubeClientSpec(
-            clientName = "MWEB",
-            clientId = "2",
-            clientVersion = "2.20260218.01.00",
-            userAgent = MUSIC_CHROME_UA,
-            deviceMake = "Google",
-            deviceModel = "Pixel 8",
-            osName = "Android",
-            osVersion = "14",
-            androidSdkVersion = 34
-        ),
-        // Client utama ym-port: URL adaptif polos tanpa cipher dan tanpa PO token.
         InnertubeClientSpec(
             clientName = "VISIONOS",
             clientId = "101",
@@ -517,7 +611,7 @@ object YoutubeDlManager {
             osName = "visionOS",
             osVersion = "26.5.23O471"
         ),
-        // Fallback ym-port untuk konten Made for Kids & AAC/MP4 langsung tanpa PO token.
+        // Fallback untuk konten Made for Kids & AAC/MP4 langsung tanpa PO token.
         InnertubeClientSpec(
             clientName = "IOS_PRODUCER",
             clientId = "92",
@@ -528,19 +622,35 @@ object YoutubeDlManager {
             osName = "iPhone",
             osVersion = "18.3.2.22D82"
         ),
-        // Fallback terakhir ym-port: sebagian video/jaringan menolak dua client di atas.
         InnertubeClientSpec(
             clientName = "ANDROID_VR",
             clientId = "28",
-            clientVersion = "1.73.21",
-            userAgent = "com.google.android.apps.youtube.vr.pico/1.73.21 (Linux; U; Android 10; A8110 Build/QKQ1) gzip",
-            deviceMake = "Pico",
-            deviceModel = "A8110",
+            clientVersion = "1.65.10",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            deviceMake = "Oculus",
+            deviceModel = "Quest 3",
             osName = "Android",
-            osVersion = "10",
-            androidSdkVersion = 29
+            osVersion = "12L",
+            androidSdkVersion = 32
         )
     )
+
+    private val PRIMARY_FAST_CLIENT_NAMES = listOf("VISIONOS", "IOS_PRODUCER")
+    private val FALLBACK_FAST_CLIENT_NAMES = listOf("ANDROID_VR")
+
+    /**
+     * Hanya client web/tv family yang mendukung cookie sesi (`SUPPORTS_COOKIES`
+     * di yt-dlp). Client device seperti VISIONOS/IOS_PRODUCER/ANDROID_VR menolak
+     * `Cookie`/`Authorization: SAPISIDHASH` dengan HTTP 400 walau sesi valid,
+     * sehingga cookie akun TIDAK boleh dilampirkan ke mereka.
+     */
+    private val COOKIE_CAPABLE_CLIENT_NAMES = setOf(
+        "WEB", "WEB_REMIX", "MWEB", "WEB_CREATOR", "WEB_EMBEDDED_PLAYER",
+        "TVHTML5", "TVHTML5_SIMPLY"
+    )
+
+    internal fun clientSupportsCookies(clientName: String): Boolean =
+        clientName in COOKIE_CAPABLE_CLIENT_NAMES
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     private const val DOWNLOAD_CHUNK_BYTES = 4L * 1024L * 1024L
@@ -551,32 +661,45 @@ object YoutubeDlManager {
         context: Context?,
         clientNames: List<String>? = null
     ): ResolvedYoutubeVideo? {
-        // VisitorData anonim diperlukan oleh sebagian client, tetapi cookie login
-        // tidak diperlukan. VisitorData diambil dari homepage dan di-refresh bila
-        // YouTube menandai sesi anonim sebagai bot.
+        val clientErrors = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val refusals = java.util.Collections.synchronizedList(mutableListOf<PlayerRefusal>())
+        val loginSession = hasYoutubeSession()
+
+        // Jalur cepat memakai client device (VISIONOS/IOS_PRODUCER) yang tidak
+        // mendukung cookie sesi, jadi visitorData harus anonim dan stabil dari
+        // homepage www.youtube.com. Refresh paksa hanya terjadi saat bot check
+        // atau HTTP 400.
         val visitorData = getVisitorData(context, forceRefresh = false)
-        if (visitorData.isNullOrBlank()) {
+        if (!isValidVisitorData(visitorData)) {
             lastResolveError = "tidak bisa mengambil visitor ID YouTube"
-            Log.w(TAG, "Jalur cepat dilewati untuk $videoId: visitorData kosong")
+            Log.w(TAG, "Jalur cepat dilewati untuk $videoId: visitorData kosong/tidak valid")
             return null
         }
 
-        val clientErrors = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val refusals = java.util.Collections.synchronizedList(mutableListOf<PlayerRefusal>())
-
-        val firstRound = runFastRound(videoId, preferredHeight, visitorData, clientErrors, refusals, clientNames)
+        val firstRound = runFastRound(videoId, preferredHeight, visitorData!!, clientErrors, refusals, clientNames)
         if (firstRound != null) {
             lastResolveError = null
             return firstRound
         }
 
-        // Bot check adalah tanda visitorData yang di-flag. Coba sekali dengan yang segar.
-        if (refusals.any { it.isBotCheck() }) {
+        // Bot check dan HTTP 400 sama-sama tanda visitorData yang di-flag atau
+        // basi. Coba sekali dengan visitorData segar dari homepage.
+        val needsFreshVisitor = refusals.any { it.isBotCheck() } ||
+            clientErrors.any { classifyResolveFailure(it) == ResolveFailureKind.HTTP }
+        if (needsFreshVisitor) {
             val freshVisitorData = getVisitorData(context, forceRefresh = true)
-            if (!freshVisitorData.isNullOrBlank() && freshVisitorData != visitorData) {
-                Log.w(TAG, "Player menolak $videoId sebagai bot, mencoba ulang dengan visitorData segar")
+            if (isValidVisitorData(freshVisitorData) && freshVisitorData != visitorData) {
+                Log.w(TAG, "Player menolak $videoId (bot check/HTTP 400), mencoba ulang dengan visitorData segar")
                 clientErrors.clear()
-                val secondRound = runFastRound(videoId, preferredHeight, freshVisitorData, clientErrors, refusals, clientNames)
+                refusals.clear()
+                val secondRound = runFastRound(
+                    videoId,
+                    preferredHeight,
+                    freshVisitorData!!,
+                    clientErrors,
+                    refusals,
+                    clientNames
+                )
                 if (secondRound != null) {
                     lastResolveError = null
                     return secondRound
@@ -585,7 +708,7 @@ object YoutubeDlManager {
         }
 
         lastResolveError = if (clientErrors.isNotEmpty()) {
-            clientErrors.take(3).joinToString("; ")
+            clientErrors.take(6).joinToString("; ")
         } else {
             "timeout jalur cepat"
         }
@@ -596,7 +719,8 @@ object YoutubeDlManager {
         DebugLogStore.d(
             TAG,
             "Resolve gagal video=$videoId client=${clientNames?.joinToString(",") ?: "anonymous-all"} " +
-                "kategori=${failureKinds.ifBlank { "NO_FORMAT" }} session=${hasYoutubeSession()}"
+                "kategori=${failureKinds.ifBlank { "NO_FORMAT" }} session=$loginSession " +
+                "visitor=${visitorData.take(8)}… (len=${visitorData.length}) error=$lastResolveError"
         )
         Log.w(TAG, "Semua client jalur cepat gagal untuk $videoId: $lastResolveError")
         return null
@@ -610,11 +734,35 @@ object YoutubeDlManager {
         refusals: MutableList<PlayerRefusal>,
         clientNames: List<String>? = null
     ): ResolvedYoutubeVideo? {
-        val specs = FAST_INNERTUBE_CLIENTS.filter { clientNames == null || it.clientName in clientNames }
+        val permitted = clientNames?.toSet()
+        val primary = FAST_INNERTUBE_CLIENTS.filter {
+            it.clientName in PRIMARY_FAST_CLIENT_NAMES && (permitted == null || it.clientName in permitted)
+        }
+        val fallback = FAST_INNERTUBE_CLIENTS.filter {
+            it.clientName in FALLBACK_FAST_CLIENT_NAMES && (permitted == null || it.clientName in permitted)
+        }
+        primary.takeIf { it.isNotEmpty() }?.let { specs ->
+            val result = runFastClientBatch(videoId, preferredHeight, visitorData, specs, clientErrors, refusals)
+            if (result != null) return result
+        }
+        return fallback.takeIf { it.isNotEmpty() }?.let { specs ->
+            runFastClientBatch(videoId, preferredHeight, visitorData, specs, clientErrors, refusals)
+        }
+    }
+
+    private suspend fun runFastClientBatch(
+        videoId: String,
+        preferredHeight: Int,
+        visitorData: String,
+        specs: List<InnertubeClientSpec>,
+        clientErrors: MutableList<String>,
+        refusals: MutableList<PlayerRefusal>
+    ): ResolvedYoutubeVideo? {
+        val preferredName = specs.first().clientName
         var bestFallback: ResolvedYoutubeVideo? = null
         val fastResult = withTimeoutOrNull(12000L) {
             coroutineScope {
-                val resultChannel = Channel<ResolvedYoutubeVideo?>(specs.size)
+                val resultChannel = Channel<Pair<String, ResolvedYoutubeVideo?>>(specs.size)
                 val jobs = specs.map { spec ->
                     launch(Dispatchers.IO) {
                         val res = fetchInnertubeSingleClient(
@@ -625,16 +773,16 @@ object YoutubeDlManager {
                             onError = { err -> clientErrors.add("${spec.clientName}: $err") },
                             onRefusal = { refusal -> refusals.add(refusal) }
                         )
-                        resultChannel.trySend(res)
+                        resultChannel.trySend(spec.clientName to res)
                     }
                 }
 
                 repeat(specs.size) {
-                    val candidate = resultChannel.receive()
+                    val (clientName, candidate) = resultChannel.receive()
                     if (candidate != null) {
-                        val hasMultiHd = candidate.qualityOptions.size > 1 &&
-                            candidate.qualityOptions.any { it.height >= 720 }
-                        if (hasMultiHd) {
+                        // Client utama (VISIONOS) selalu menang walau datang belakangan;
+                        // client fallback hanya disimpan sebagai cadangan sambil menunggu.
+                        if (clientName == preferredName) {
                             jobs.forEach { it.cancel() }
                             return@coroutineScope candidate
                         }
@@ -655,39 +803,100 @@ object YoutubeDlManager {
         return fastResult ?: bestFallback
     }
 
-    fun hasYoutubeSession(): Boolean = !getYoutubeCookieString().isNullOrBlank() &&
-        getYoutubeCookieString().orEmpty().let { cookie ->
-            cookie.split(';').any { pair ->
-                val name = pair.trim().substringBefore('=').trim()
-                name == "SAPISID" || name == "__Secure-3PAPISID" || name == "__Secure-1PAPISID"
+    /**
+     * Cookies gabungan dari semua host YouTube yang relevan. Sebelumnya
+     * `getCookie("https://www.youtube.com") ?: getCookie("https://m.youtube.com")`
+     * berhenti pada string kosong pertama sehingga cookie dari
+     * `music.youtube.com` (login lewat YouTube Music) tidak pernah terbaca.
+     */
+    internal fun collectCookieHeader(getCookie: (String) -> String?, rawHost: String): String {
+        val hosts = listOf(
+            "https://$rawHost",
+            "https://www.youtube.com",
+            "https://m.youtube.com",
+            "https://music.youtube.com"
+        ).distinct()
+        val pairs = LinkedHashMap<String, String>()
+        for (host in hosts) {
+            val raw = getCookie(host)?.takeIf { it.isNotBlank() } ?: continue
+            for (part in raw.split(';')) {
+                val trimmed = part.trim()
+                val idx = trimmed.indexOf('=')
+                if (idx <= 0) continue
+                val name = trimmed.substring(0, idx).trim()
+                val value = trimmed.substring(idx + 1).trim()
+                if (name.isEmpty()) continue
+                // Host pertama menang agar nilai spesifik (mis. SAPISID 3P) tidak tertimpa.
+                pairs.putIfAbsent(name, value)
             }
         }
+        return pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
 
-    private fun getYoutubeCookieString(): String? {
+    /** True bila header cookie memuat sesi login Google lengkap (LOGIN_INFO + SAPISID). */
+    internal fun hasLoginCookie(cookieHeader: String): Boolean {
+        if (cookieHeader.isBlank()) return false
+        val pairs = cookieHeader.split(';')
+            .mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) null
+                else part.substring(0, idx).trim() to part.substring(idx + 1).trim()
+            }
+            .toMap()
+        val loginInfo = pairs["LOGIN_INFO"].orEmpty()
+        if (loginInfo.isBlank() || loginInfo.equals("deleted", ignoreCase = true)) return false
+        return listOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID").any { name ->
+            pairs[name].orEmpty().isNotBlank()
+        }
+    }
+
+    fun getYoutubeCookieString(): String? {
         return try {
             val cookieManager = android.webkit.CookieManager.getInstance()
-            cookieManager.getCookie("https://www.youtube.com")
-                ?: cookieManager.getCookie("https://m.youtube.com")
+            collectCookieHeader({ host -> cookieManager.getCookie(host) }, "www.youtube.com")
+                .takeIf { it.isNotBlank() }
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun buildSapisidAuthHeader(cookieHeader: String): String? {
+    fun hasYoutubeSession(): Boolean = hasLoginCookie(getYoutubeCookieString().orEmpty())
+
+    private fun cookieValue(cookieHeader: String, name: String): String? =
+        cookieHeader.split(';')
+            .asSequence()
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("$name=") }
+            ?.substringAfter('=')
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+    /**
+     * Header `Authorization` format yt-dlp: maksimal tiga skema (`SAPISIDHASH`,
+     * `SAPISID1PHASH`, `SAPISID3PHASH`) dipisah spasi, masing-masing
+     * `<ts>_<sha1("<ts> <sid> <origin>")>`. `origin` WAJIB sama dengan header
+     * `Origin` request.
+     */
+    internal fun buildSapisidAuthHeader(cookieHeader: String, origin: String): String? {
         return try {
-            val sapisid = cookieHeader.split(";")
-                .map { it.trim() }
-                .firstOrNull { it.startsWith("SAPISID=") || it.startsWith("__Secure-3PAPISID=") }
-                ?.substringAfter("=")
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
-                ?: return null
+            val sapisid = cookieValue(cookieHeader, "SAPISID")
+                ?: cookieValue(cookieHeader, "__Secure-3PAPISID")
+            val oneParty = cookieValue(cookieHeader, "__Secure-1PAPISID")
+            val threeParty = cookieValue(cookieHeader, "__Secure-3PAPISID")
+            if (sapisid == null && oneParty == null && threeParty == null) return null
             val timestamp = System.currentTimeMillis() / 1000L
-            val origin = "https://www.youtube.com"
-            val digest = java.security.MessageDigest.getInstance("SHA-1")
-                .digest("$timestamp $sapisid $origin".toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
-            "SAPISIDHASH ${timestamp}_$digest"
+            fun schemeHash(scheme: String, sid: String): String {
+                val digest = java.security.MessageDigest.getInstance("SHA-1")
+                    .digest("$timestamp $sid $origin".toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it) }
+                return "$scheme ${timestamp}_$digest"
+            }
+            val parts = buildList {
+                if (sapisid != null) add(schemeHash("SAPISIDHASH", sapisid))
+                if (oneParty != null) add(schemeHash("SAPISID1PHASH", oneParty))
+                if (threeParty != null) add(schemeHash("SAPISID3PHASH", threeParty))
+            }
+            parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
         } catch (_: Throwable) {
             null
         }
@@ -723,40 +932,32 @@ object YoutubeDlManager {
                     })
                 })
                 put("videoId", videoId)
-                if (spec.clientName == "WEB_REMIX") {
-                    put("playbackContext", JSONObject().apply {
-                        put("contentPlaybackContext", JSONObject().apply {
-                            put("html5Preference", "HTML5_PREF_WANTS")
-                        })
-                    })
-                }
                 put("contentCheckOk", true)
                 put("racyCheckOk", true)
             }
 
+            val endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+            val origin = "https://www.youtube.com"
             val reqBuilder = Request.Builder()
-                .url(
-                    if (spec.clientName == "WEB_REMIX") {
-                        "https://music.youtube.com/youtubei/v1/player?prettyPrint=false"
-                    } else {
-                        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
-                    }
-                )
+                .url(endpoint)
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .header("Content-Type", "application/json")
                 .header("User-Agent", userAgent)
                 .header("X-YouTube-Client-Name", spec.clientId)
                 .header("X-YouTube-Client-Version", spec.clientVersion)
                 .header("X-Goog-Visitor-Id", visitorData)
-                .header(
-                    "Origin",
-                    if (spec.clientName == "WEB_REMIX") "https://music.youtube.com" else "https://www.youtube.com"
-                )
-            val cookieHeader = getYoutubeCookieString()
-            if (!cookieHeader.isNullOrBlank()) {
-                reqBuilder.header("Cookie", cookieHeader)
-                buildSapisidAuthHeader(cookieHeader)?.let { auth ->
-                    reqBuilder.header("Authorization", auth)
+                .header("Origin", origin)
+            // Client device (VISIONOS/IOS_PRODUCER/ANDROID_VR) tidak mendukung
+            // cookie sesi; melampirkan Cookie/SAPISIDHASH ke mereka dijawab HTTP 400.
+            if (clientSupportsCookies(spec.clientName)) {
+                val cookieHeader = getYoutubeCookieString()
+                if (!cookieHeader.isNullOrBlank()) {
+                    reqBuilder.header("Cookie", cookieHeader)
+                    buildSapisidAuthHeader(cookieHeader, origin)?.let { auth ->
+                        reqBuilder.header("Authorization", auth)
+                        reqBuilder.header("X-Origin", origin)
+                        reqBuilder.header("X-Goog-AuthUser", "0")
+                    }
                 }
             }
 
@@ -847,6 +1048,7 @@ object YoutubeDlManager {
 
             val optionsByHeight = mutableMapOf<Int, Pair<Int, StreamQualityOption>>()
             val vp9ByHeight = mutableMapOf<Int, Pair<Long, StreamQualityOption>>()
+            val hevcByHeight = mutableMapOf<Int, Pair<Long, StreamQualityOption>>()
 
             fun considerFormat(f: JSONObject, isMuxed: Boolean) {
                 val url = f.optString("url", "")
@@ -880,9 +1082,12 @@ object YoutubeDlManager {
                 // ketinggian. Audio dipasangkan Opus bila ada, selain itu AAC
                 // terbaik — mux WebM akan menolaknya di perangkat yang tidak
                 // mendukung dan pemanggil jatuh ke jalur transcode.
-                val vp9AudioUrl = bestOpusUrl ?: bestAudioUrl
-                val isEfficientCodec = mime.contains("vp9", ignoreCase = true) ||
-                    mime.contains("av01", ignoreCase = true)
+                // WebM VP9 harus dipasangkan dengan Opus. AAC/MP4a boleh untuk
+                // jalur MP4 H.264, tetapi membuat muxer WebM menolak format.
+                val vp9AudioUrl = bestOpusUrl
+                // Jalur ini khusus VP9. AV1 memerlukan decoder terpisah dan
+                // tidak boleh dipilih hanya karena perangkat mendukung VP9.
+                val isEfficientCodec = mime.contains("vp9", ignoreCase = true)
                 if (!isMuxed && isEfficientCodec && vp9AudioUrl != null) {
                     val vp9Bitrate = f.optLong("bitrate", 0L)
                     val existingVp9 = vp9ByHeight[height]
@@ -893,8 +1098,26 @@ object YoutubeDlManager {
                             videoUrl = url,
                             audioUrl = vp9AudioUrl,
                             videoMime = mime,
-                            audioMime = if (bestOpusUrl != null) bestOpusMime else bestAudioMime
+                            audioMime = bestOpusMime
                         )
+                    }
+                }
+
+                val hevcAudioUrl = bestAudioUrl
+                if (!isMuxed && (mime.contains("hvc1", true) || mime.contains("hev1", true))) {
+                    if (hevcAudioUrl != null) {
+                        val bitrate = f.optLong("bitrate", 0L)
+                        val existingHevc = hevcByHeight[height]
+                        if (existingHevc == null || bitrate > existingHevc.first) {
+                            hevcByHeight[height] = bitrate to StreamQualityOption(
+                                label = "${height}p",
+                                height = height,
+                                videoUrl = url,
+                                audioUrl = hevcAudioUrl,
+                                videoMime = mime,
+                                audioMime = bestAudioMime
+                            )
+                        }
                     }
                 }
             }
@@ -910,6 +1133,9 @@ object YoutubeDlManager {
                 .sortedByDescending { it.key }
                 .map { it.value.second }
             val vp9Options = vp9ByHeight.entries
+                .sortedByDescending { it.key }
+                .map { it.value.second }
+            val hevcOptions = hevcByHeight.entries
                 .sortedByDescending { it.key }
                 .map { it.value.second }
             DebugLogStore.d(
@@ -992,6 +1218,7 @@ object YoutubeDlManager {
                 activeQuality = activeQuality,
                 qualityOptions = verifiedOptions,
                 vp9Options = vp9Options,
+                hevcOptions = hevcOptions,
                 isLive = isLive,
                 userAgent = userAgent
                 ,subtitleUrl = subtitleUrl
@@ -1070,14 +1297,24 @@ object YoutubeDlManager {
                     )
                 }
 
-                val visitorData = getVisitorData(context, forceRefresh = false)
-                if (visitorData.isNullOrBlank()) {
-                    Log.w(TAG, "Fast video info dilewati untuk $videoId: visitorData kosong")
+                var visitorData = getVisitorData(context, forceRefresh = false)
+                if (!isValidVisitorData(visitorData)) {
+                    Log.w(TAG, "Fast video info dilewati untuk $videoId: visitorData kosong/tidak valid")
                     return@withContext null
                 }
-                FAST_INNERTUBE_CLIENTS.firstNotNullOfOrNull { spec ->
-                    fetchFastVideoInfoSingleClient(videoId, spec, visitorData)
+                var info = FAST_INNERTUBE_CLIENTS.firstNotNullOfOrNull { spec ->
+                    fetchFastVideoInfoSingleClient(videoId, spec, visitorData!!)
                 }
+                if (info == null) {
+                    val freshVisitorData = getVisitorData(context, forceRefresh = true)
+                    if (isValidVisitorData(freshVisitorData) && freshVisitorData != visitorData) {
+                        visitorData = freshVisitorData
+                        info = FAST_INNERTUBE_CLIENTS.firstNotNullOfOrNull { spec ->
+                            fetchFastVideoInfoSingleClient(videoId, spec, visitorData!!)
+                        }
+                    }
+                }
+                info
             } catch (e: Throwable) {
                 Log.w(TAG, "Fast video info gagal: ${e.message}")
                 null
@@ -1119,20 +1356,28 @@ object YoutubeDlManager {
                 put("racyCheckOk", true)
             }
 
+            val endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+            val origin = "https://www.youtube.com"
             val reqBuilder = Request.Builder()
-                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .url(endpoint)
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .header("Content-Type", "application/json")
                 .header("User-Agent", userAgent)
                 .header("X-YouTube-Client-Name", spec.clientId)
                 .header("X-YouTube-Client-Version", spec.clientVersion)
                 .header("X-Goog-Visitor-Id", visitorData)
-                .header("Origin", "https://www.youtube.com")
-            val cookieHeader = getYoutubeCookieString()
-            if (!cookieHeader.isNullOrBlank()) {
-                reqBuilder.header("Cookie", cookieHeader)
-                buildSapisidAuthHeader(cookieHeader)?.let { auth ->
-                    reqBuilder.header("Authorization", auth)
+                .header("Origin", origin)
+            // Client device (VISIONOS/IOS_PRODUCER/ANDROID_VR) tidak mendukung
+            // cookie sesi; melampirkan Cookie/SAPISIDHASH ke mereka dijawab HTTP 400.
+            if (clientSupportsCookies(spec.clientName)) {
+                val cookieHeader = getYoutubeCookieString()
+                if (!cookieHeader.isNullOrBlank()) {
+                    reqBuilder.header("Cookie", cookieHeader)
+                    buildSapisidAuthHeader(cookieHeader, origin)?.let { auth ->
+                        reqBuilder.header("Authorization", auth)
+                        reqBuilder.header("X-Origin", origin)
+                        reqBuilder.header("X-Goog-AuthUser", "0")
+                    }
                 }
             }
 
@@ -1234,12 +1479,12 @@ object YoutubeDlManager {
             if (resolved.isLive) return@withContext null
             val userAgent = resolved.userAgent ?: FAST_INNERTUBE_CLIENTS.first().userAgent
 
-            // Jalur Sedang Hemat hemat-kuota: bila YouTube menyediakan stream
-            // VP9 ≤480p, unduh apa adanya lalu mux WebM — byte dari jaringan
-            // sama dengan ukuran file akhir (tanpa transcode). Kegagalan apa
-            // pun di jalur ini jatuh ke jalur normal di bawah (AVC 480p +
-            // transcode), tidak menggagalkan unduhan.
-            if (!isAudioOnly && transcodeHeight > 0) {
+            // VP9 hardware adalah pilihan hemat tanpa transcode. WebM dipakai
+            // karena pasangan VP9 + Opus tidak dapat dimasukkan ke MP4 oleh
+            // MediaMuxer Android. Hanya aktif jika decoder hardware terdeteksi.
+            if (!isAudioOnly && targetVideoBitrateKbps > 0 &&
+                !canConfigureHardwareDecoder(preferredHeight, "video/hevc") &&
+                canConfigureHardwareDecoder(preferredHeight, "video/x-vnd.on2.vp9", "video/vp9")) {
                 val vp9Done = tryDownloadVp9Direct(
                     resolved = resolved,
                     userAgent = userAgent,
@@ -1248,7 +1493,7 @@ object YoutubeDlManager {
                     videoId = videoId,
                     tempVideo = tempVideo,
                     tempAudio = tempAudio,
-                    targetHeight = transcodeHeight,
+                    targetHeight = preferredHeight,
                     onProgress = onProgress
                 )
                 if (vp9Done != null) return@withContext vp9Done
@@ -1271,14 +1516,32 @@ object YoutubeDlManager {
             }
 
             // Pilih opsi yang paling sesuai dengan preferredHeight (jangan terima 360p jika user minta >=720p)
-            val selectedOpt = resolved.qualityOptions.firstOrNull { it.height <= preferredHeight }
+            val hevcOpt = if (targetVideoBitrateKbps > 0 &&
+                canConfigureHardwareDecoder(preferredHeight, "video/hevc")) {
+                resolved.hevcOptions
+                    .filter { it.height <= preferredHeight }
+                    .maxByOrNull { it.height }
+            } else null
+            val h264Opt = resolved.qualityOptions
+                .filter { it.height <= preferredHeight }
+                .filter { it.videoMime.contains("avc1", ignoreCase = true) || it.audioUrl == null }
+                .maxByOrNull { it.height }
+            val selectedOpt = hevcOpt ?: h264Opt
                 ?: resolved.activeQuality
+            val useDirectHevc = hevcOpt != null
+            if (hevcOpt != null) {
+                DebugLogStore.d(TAG, "Sedang Hemat: memakai HEVC ${hevcOpt.height}p langsung karena decoder hardware tersedia")
+            }
             if (preferredHeight >= 720 && selectedOpt.height < 480) {
                 Log.d(TAG, "Fast download dilewati: hanya tersedia ${selectedOpt.height}p untuk target ${preferredHeight}p")
                 return@withContext null
             }
             val vUrl = selectedOpt.videoUrl
             val aUrl = selectedOpt.audioUrl
+            if (!useDirectHevc && !selectedOpt.videoMime.contains("avc1", true) && aUrl != null) {
+                DebugLogStore.d(TAG, "Tidak ada stream H.264 yang kompatibel untuk fallback MP4")
+                return@withContext null
+            }
             if (!vUrl.startsWith("http") || vUrl.contains(".m3u8", true) || vUrl.contains(".mpd", true)) {
                 return@withContext null
             }
@@ -1309,8 +1572,10 @@ object YoutubeDlManager {
                 }
                 val finished = finalizeMp4Download(
                     context, tempVideo, outFile,
-                    ecoTarget.videoKbps, ecoTarget.audioKbps, transcodeHeight, ecoTarget.lowStreamBytes,
-                    ecoTarget.lowOption, userAgent, onProgress
+                    if (useDirectHevc) 0 else ecoTarget.videoKbps,
+                    if (useDirectHevc) 0 else ecoTarget.audioKbps,
+                    if (useDirectHevc) 0 else transcodeHeight,
+                    userAgent, onProgress
                 )
                 if (finished != null) onProgress(100f, 0L, "Selesai")
                 return@withContext finished
@@ -1346,7 +1611,7 @@ object YoutubeDlManager {
                 return@withContext null
             }
 
-            val needsEco = transcodeHeight > 0 && targetVideoBitrateKbps > 0
+            val needsEco = !useDirectHevc && transcodeHeight > 0 && targetVideoBitrateKbps > 0
             onProgress(90f, 0L, "Menggabungkan...")
             val tempMuxed = File(destDirectory, "$safeTitle-[$videoId].mux.mp4.part")
             // Muxing dipetakan ke rentang 90→95 (preset biasa) atau 90→92
@@ -1366,8 +1631,10 @@ object YoutubeDlManager {
             }
             val finished = finalizeMp4Download(
                 context, tempMuxed, outFile,
-                ecoTarget.videoKbps, ecoTarget.audioKbps, transcodeHeight, ecoTarget.lowStreamBytes,
-                ecoTarget.lowOption, userAgent, onProgress
+                if (useDirectHevc) 0 else ecoTarget.videoKbps,
+                if (useDirectHevc) 0 else ecoTarget.audioKbps,
+                if (useDirectHevc) 0 else transcodeHeight,
+                userAgent, onProgress
             ) ?: return@withContext null
             onProgress(100f, 0L, "Selesai")
             finished
@@ -1439,24 +1706,6 @@ object YoutubeDlManager {
         if (!vUrl.startsWith("http") || vUrl.contains(".m3u8", true) || vUrl.contains(".mpd", true)) return null
         if (!aUrl.startsWith("http") || aUrl.contains(".m3u8", true) || aUrl.contains(".mpd", true)) return null
 
-        // Probe dulu agar stream 480p yang boros tidak diunduh lalu dibuang.
-        // Batas 120% memberi ruang untuk peningkatan kualitas 480p tanpa
-        // membiarkan stream yang jauh lebih besar dari preset Rendah.
-        val lowOpt = resolved.qualityOptions.firstOrNull { it.height <= 240 }
-            ?: resolved.qualityOptions.firstOrNull { it.height <= 360 }
-        val lowBytes = lowOpt?.let { option ->
-            val videoBytes = probeContentLength(option.videoUrl, userAgent)
-            val audioBytes = option.audioUrl?.let { probeContentLength(it, userAgent) } ?: 0L
-            videoBytes?.plus(audioBytes)
-        }
-        val candidateBytes = probeContentLength(vUrl, userAgent)?.let { videoBytes ->
-            videoBytes + (probeContentLength(aUrl, userAgent) ?: 0L)
-        }
-        if (lowBytes != null && candidateBytes != null && candidateBytes > (lowBytes * 1.20f).toLong()) {
-            DebugLogStore.d(TAG, "${vp9Opt.videoMime} ${vp9Opt.height}p ditolak sebelum download: ${candidateBytes}b > Rendah ${lowBytes}b")
-            return null
-        }
-
         val outFile = File(destDirectory, "$safeTitle-[$videoId].webm")
         val tempMuxed = File(destDirectory, "$safeTitle-[$videoId].mux.webm.part")
         try {
@@ -1482,9 +1731,9 @@ object YoutubeDlManager {
                 vJob.await() to aJob.await()
             }
             if (!videoOk || !audioOk) {
-                // File .part dipertahankan agar retry dapat melanjutkan byte
-                // terakhir yang sudah diterima.
-                DebugLogStore.d(TAG, "Download VP9 langsung gagal, lanjut jalur transcode")
+                DebugLogStore.d(TAG, "Download VP9 langsung gagal, lanjut ke H.264 tanpa transcode")
+                tempVideo.delete()
+                tempAudio.delete()
                 return null
             }
 
@@ -1512,7 +1761,7 @@ object YoutubeDlManager {
             tempAudio.delete()
             if (!muxOk || !tempMuxed.exists() || tempMuxed.length() == 0L) {
                 tempMuxed.delete()
-                DebugLogStore.d(TAG, "Mux WebM VP9 gagal di perangkat ini, lanjut jalur transcode")
+                DebugLogStore.d(TAG, "Mux WebM VP9 gagal di perangkat ini, lanjut ke H.264 tanpa transcode")
                 return null
             }
 
@@ -1533,7 +1782,7 @@ object YoutubeDlManager {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Jalur VP9 langsung gagal: ${e.message}", e)
-            DebugLogStore.d(TAG, "Jalur VP9 langsung gagal (${e.message}), lanjut jalur transcode")
+            DebugLogStore.d(TAG, "Jalur VP9 langsung gagal (${e.message}), lanjut ke H.264 tanpa transcode")
             tempVideo.delete()
             tempAudio.delete()
             tempMuxed.delete()
@@ -1575,7 +1824,7 @@ object YoutubeDlManager {
                 "Target Sedang Hemat adaptif: video ${videoKbps}k + audio ${audioKbps}k " +
                     "(estimasi Rendah ${totalBytes}b / ${durationSec}s ≈ ${totalKbps}kbps)"
             )
-            return EcoTarget(videoKbps, audioKbps, totalBytes, lowOpt)
+            return EcoTarget(videoKbps, audioKbps)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -1608,9 +1857,9 @@ object YoutubeDlManager {
     /**
      * Menyelesaikan file MP4 sumber (hasil muxing/download) menjadi file final:
      * bila preset meminta transcode (Sedang Hemat), file di-encode ulang ke
-     * tinggi/bitrate target lewat [EcoTranscoder]; bila transcode gagal di
-     * perangkat ini, unduhan tetap disimpan apa adanya (fallback) agar tidak
-     * gagal total. File sumber selalu dibersihkan di semua jalur sukses.
+     * tinggi/bitrate target lewat [EcoTranscoder]. Bila encoder gagal di
+     * perangkat ini, file sumber 480p tetap disimpan. Tidak ada pengunduhan
+     * ulang dengan preset Rendah.
      */
     private suspend fun finalizeMp4Download(
         context: Context,
@@ -1619,13 +1868,16 @@ object YoutubeDlManager {
         targetVideoBitrateKbps: Int,
         targetAudioBitrateKbps: Int,
         transcodeHeight: Int,
-        lowStreamBytes: Long?,
-        lowOption: StreamQualityOption?,
         userAgent: String,
         onProgress: (progress: Float, etaInSeconds: Long, stage: String) -> Unit
     ): File? {
         if (transcodeHeight > 0 && targetVideoBitrateKbps > 0) {
             onProgress(92f, 0L, "Memampatkan ke ${transcodeHeight}p (ukuran setara Rendah)...")
+            // EcoTranscoder dapat mencoba HEVC lalu H.264, atau mengulang
+            // encode dengan bitrate koreksi. Percobaan baru mengirim progress
+            // dari 0 lagi, tetapi progress UI tidak boleh mundur dari angka
+            // yang sudah dilihat pengguna.
+            var highestProgress = 92f
             val ok = try {
                 EcoTranscoder.transcode(
                     context = context,
@@ -1635,9 +1887,10 @@ object YoutubeDlManager {
                     videoBitrateKbps = targetVideoBitrateKbps,
                     audioBitrateKbps = targetAudioBitrateKbps
                 ) { pct ->
+                    highestProgress = maxOf(highestProgress, 92f + pct * 7f)
                     onProgress(
-                        92f + pct * 7f, 0L,
-                        "Memampatkan ke ${transcodeHeight}p... (${(pct * 100).toInt()}%)"
+                        highestProgress, 0L,
+                        "Memampatkan ke ${transcodeHeight}p... (${(((highestProgress - 92f) / 7f) * 100f).toInt().coerceIn(0, 100)}%)"
                     )
                 }
             } catch (e: CancellationException) {
@@ -1650,24 +1903,13 @@ object YoutubeDlManager {
                 Log.w(TAG, "Transcode Sedang Hemat gagal: ${e.message}", e)
                 false
             }
-            val maxAllowedBytes = lowStreamBytes?.let { (it * 1.10f).toLong() }
-            val outputTooLarge = maxAllowedBytes != null && outFile.length() > maxAllowedBytes
-            if (outputTooLarge) {
-                Log.w(TAG, "Hasil Sedang Hemat ${outFile.length()} b melebihi stream Rendah ${lowStreamBytes} b")
-                DebugLogStore.d(TAG, "Hasil transcode ditolak karena lebih besar dari Rendah, mengunduh stream Rendah sebagai fallback")
-                outFile.delete()
-                val lowFallback = downloadLowFallback(lowOption, userAgent, outFile)
-                if (lowFallback) {
-                    sourceFile.delete()
-                    onProgress(100f, 0L, "Selesai (Rendah sebagai fallback)")
-                    return outFile
-                }
-            }
-            if (ok && !outputTooLarge && outFile.exists() && outFile.length() > 0L) {
+            if (ok && outFile.exists() && outFile.length() > 0L) {
                 sourceFile.delete()
                 return outFile
             }
-            // Fallback: pertahankan file sumber agar unduhan tidak gagal total.
+            // Pertahankan file sumber agar unduhan tidak gagal total. Jangan
+            // unduh ulang format Rendah: itu membuat mode Sedang Hemat terasa
+            // gagal dan mengganti hasil pengguna secara diam-diam.
             Log.w(TAG, "Transcode Sedang Hemat gagal untuk ${sourceFile.name}, menyimpan file sumber apa adanya.")
             DebugLogStore.d(TAG, "Transcode Sedang Hemat gagal, fallback ke file sumber ${sourceFile.name}")
             if (outFile.exists()) outFile.delete()
